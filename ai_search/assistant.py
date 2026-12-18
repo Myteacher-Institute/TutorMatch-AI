@@ -429,7 +429,7 @@ def _generate_service_error_reply():
 
 def _safe_error_message(error):
     text = str(error)
-    for secret_name in ("GEMINI_API_KEY", "FLUTTERWAVE_SECRET_KEY", "IMAGEKIT_PRIVATE_KEY", "IMAGEKIT_PUBLIC_KEY"):
+    for secret_name in ("GEMINI_API_KEY", "PAYSTACK_TEST_SECRET_KEY", "PAYSTACK_LIVE_SECRET_KEY", "IMAGEKIT_PRIVATE_KEY", "IMAGEKIT_PUBLIC_KEY"):
         secret = os.getenv(secret_name)
         if secret:
             text = text.replace(secret, "***")

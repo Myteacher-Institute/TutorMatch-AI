@@ -16,6 +16,22 @@
         <span class="mtc-home-featured-count">₦{{ summary.pending_amount|floatformat:2 }} pending payout</span>
       </div>
 
+      <div class="mtc-chart-card" style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
+        <div>
+          <h3 style="margin: 0; color: #0f172a;">Paystack: {% if paystack_live %}Live mode{% else %}Test mode{% endif %}</h3>
+          <p style="margin: 4px 0 0; font-size: 13px; color: #64748b;">
+            {% if paystack_live %}Students pay real money.{% else %}No real money moves. Anyone can book using Paystack's test cards.{% endif %}
+          </p>
+        </div>
+        <form method="post" action="{% url 'admin_revenue' %}"
+              onsubmit="return confirm('{% if paystack_live %}Switch to TEST mode? New bookings can then be paid with test cards, without real money.{% else %}Switch to LIVE mode? Students will be charged real money.{% endif %}');">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="set_paystack_mode">
+          <input type="hidden" name="mode" value="{% if paystack_live %}test{% else %}live{% endif %}">
+          <button type="submit" class="mtc-ledger-btn mtc-ledger-btn-release">Switch to {% if paystack_live %}Test{% else %}Live{% endif %} mode</button>
+        </form>
+      </div>
+
       <div class="mtc-admin-metrics-grid" style="grid-template-columns: repeat(4, 1fr);">
         <div class="mtc-admin-metric-card mtc-metric-revenue">
           <div class="mtc-metric-icon">
@@ -145,6 +161,18 @@
                   </form>
                 {% else %}
                   <span class="mtc-ledger-released-text"><i class="fa-solid fa-check"></i> Released</span>
+                  {% if p.transfer_status %}
+                    <div><small>Transfer: {{ p.transfer_label }}</small></div>
+                    {% if p.transfer_error %}<div><small>{{ p.transfer_error }}</small></div>{% endif %}
+                  {% endif %}
+                  {% if p.transfer_status == "failed" %}
+                    <form method="post" action="{% url 'admin_revenue' %}" style="display: inline-block;">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="retry_transfer">
+                      <input type="hidden" name="installment_id" value="{{ p.id }}">
+                      <button type="submit" class="mtc-ledger-btn mtc-ledger-btn-release">Retry Transfer</button>
+                    </form>
+                  {% endif %}
                 {% endif %}
               </td>
             </tr>

@@ -1,5 +1,6 @@
 from decimal import Decimal
-from django.db import models
+from django.conf import settings
+from django.db import models, transaction
 from django.utils import timezone
 from accounts.models import UserProfile
 from tutors.models import Tutor
@@ -26,14 +27,28 @@ class Payment(models.Model):
     commission = models.DecimalField(max_digits=10, decimal_places=2)
     tutor_payout = models.DecimalField(max_digits=10, decimal_places=2)
     payment_status = models.CharField(max_length=20, choices= Payment_CHOICES, default="pending")
-    flutterwave_reference = models.CharField(max_length=200, blank=True)
-    flutterwave_transaction_id = models.CharField(max_length=200, blank=True)
+    gateway = models.CharField(max_length=20, default="paystack")
+    gateway_reference = models.CharField(max_length=200, blank=True)
+    gateway_transaction_id = models.CharField(max_length=200, blank=True)
+    wallet_amount = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
+    livemode = models.BooleanField(default=True)  # False: made with Paystack test keys
     created_at = models.DateTimeField(auto_now_add=True)
     
     def save(self, *args, **kwargs):
         self.commission = self.amount * Decimal('0.20')
         self.tutor_payout = self.amount * Decimal('0.80')
         super().save(*args, **kwargs)
+
+
+class PaystackSetting(models.Model):
+    """One row holding the admin's choice of Paystack keys."""
+
+    mode = models.CharField(max_length=4, choices=[("test", "Test"), ("live", "Live")])
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.CharField(max_length=150, blank=True)
+
+    def __str__(self):
+        return f"Paystack {self.mode} mode"
 
 
 class PayoutInstallment(models.Model):
@@ -57,6 +72,17 @@ class PayoutInstallment(models.Model):
         (STATUS_CANCELLED, "Cancelled"),
     ]
 
+    TRANSFER_CHOICES = [
+        ("queued", "Queued"),
+        ("sending", "Sending"),
+        ("pending", "Processing"),
+        ("otp", "Waiting for OTP"),
+        ("success", "Paid"),
+        ("failed", "Failed"),
+        ("manual", "Pay manually"),
+    ]
+    TRANSFER_IN_PROGRESS = ("sending", "pending", "otp", "success")
+
     payment = models.ForeignKey(Payment, on_delete=models.CASCADE, related_name="installments")
     booking = models.ForeignKey(Booking, on_delete=models.CASCADE, related_name="payout_installments")
     week_number = models.PositiveIntegerField()
@@ -70,6 +96,12 @@ class PayoutInstallment(models.Model):
     auto_release_at = models.DateTimeField()
     released_at = models.DateTimeField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    transfer_status = models.CharField(max_length=16, choices=TRANSFER_CHOICES, blank=True)
+    transfer_reference = models.CharField(max_length=50, blank=True, db_index=True)
+    transfer_code = models.CharField(max_length=60, blank=True)
+    transfer_attempts = models.PositiveIntegerField(default=0)
+    transfer_error = models.CharField(max_length=255, blank=True)
+    transfer_updated_at = models.DateTimeField(blank=True, null=True)
 
     class Meta:
         unique_together = ("booking", "week_number")
@@ -84,10 +116,30 @@ class PayoutInstallment(models.Model):
         self.student_satisfied_at = timezone.now()
         self.save(update_fields=["status", "student_satisfied_at"])
 
+    @property
+    def money_is_committed(self):
+        """True once the tutor has been, or may have been, paid."""
+        if self.transfer_status in self.TRANSFER_IN_PROGRESS:
+            return True
+        return self.status == self.STATUS_RELEASED and self.transfer_status not in ("queued", "failed")
+
     def mark_released(self):
+        """Release this installment and pay the tutor. Returns False if not allowed."""
+        closed = (self.STATUS_RELEASED, self.STATUS_REFUNDED, self.STATUS_HELD_FOR_STUDENT, self.STATUS_CANCELLED)
+        if self.status in closed:
+            return False
         self.status = self.STATUS_RELEASED
         self.released_at = timezone.now()
-        self.save(update_fields=["status", "released_at"])
+        if not self.transfer_status:
+            # Old Flutterwave money is not in the Paystack balance, so it is never auto-sent.
+            automatic = settings.PAYSTACK_AUTO_TRANSFERS and self.payment.gateway != "flutterwave"
+            self.transfer_status = "queued" if automatic else "manual"
+        self.save(update_fields=["status", "released_at", "transfer_status"])
+        if self.transfer_status == "queued":
+            from .payouts import send_payout
+
+            transaction.on_commit(lambda: send_payout(self.pk))
+        return True
 
     def save(self, *args, **kwargs):
         if self.amount is not None:

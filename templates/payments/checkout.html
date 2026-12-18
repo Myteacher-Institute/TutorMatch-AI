@@ -109,6 +109,9 @@
 
       <aside class="checkout-flow-pay-card">
         <h2>Payment summary</h2>
+        {% if paystack_test_mode %}
+          <p style="background: #fef3c7; color: #92400e; border-radius: 8px; padding: 8px 12px; font-size: 12px; font-weight: 700;">Test mode: no real money will be charged.</p>
+        {% endif %}
         <div class="checkout-flow-line">
           <span>Calculated lesson package</span>
           <strong>&#8358;{{ booking.amount|floatformat:0 }}</strong>
@@ -134,10 +137,10 @@
               </label>
             </div>
           {% endif %}
-          <button type="submit" class="booking-flow-primary checkout-flow-pay-btn" {% if not flutterwave_ready and not user.profile.wallet_balance %}disabled{% endif %}>
+          <button type="submit" class="booking-flow-primary checkout-flow-pay-btn" {% if not paystack_ready and not user.profile.wallet_balance %}disabled{% endif %}>
             {% if user.profile.wallet_balance >= booking.amount %}
               Pay instantly with Wallet Credit <i class="fa-solid fa-wallet"></i>
-            {% elif flutterwave_ready %}
+            {% elif paystack_ready %}
               Pay securely now <i class="fa-solid fa-lock"></i>
             {% else %}
               Payment not configured
@@ -154,7 +157,7 @@
 
         <p class="checkout-flow-secure">
           <i class="fa-solid fa-shield-halved"></i>
-          {% if flutterwave_ready %}
+          {% if paystack_ready %}
             Secured Payment. You will be redirected to complete payment safely.
           {% else %}
             Payment gateway is currently in maintenance mode. Please contact support.

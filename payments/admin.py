@@ -13,8 +13,8 @@ class PaymentAdmin(admin.ModelAdmin):
 
 @admin.register(PayoutInstallment)
 class PayoutInstallmentAdmin(admin.ModelAdmin):
-    list_display = ("booking", "week_number", "period_start", "period_end", "tutor_payout", "status")
-    list_filter = ("status", "period_start")
+    list_display = ("booking", "week_number", "period_start", "period_end", "tutor_payout", "status", "transfer_status")
+    list_filter = ("status", "transfer_status", "period_start")
     search_fields = ("booking__id", "booking__student__user__username", "booking__tutor__user__user__username")
 
 

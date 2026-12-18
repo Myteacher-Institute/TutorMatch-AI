@@ -16,7 +16,9 @@ from bookings.models import Booking
 from django.utils import timezone
 from datetime import timedelta
 from django.db.models import Avg, Sum, Count, Q
-from payments.models import PayoutInstallment, SupportTicket
+from payments import paystack
+from payments.models import PaystackSetting, PayoutInstallment, SupportTicket
+from payments.payouts import retry_payout
 from payments.services import sync_due_installments
 
 logger = logging.getLogger(__name__)
@@ -1053,6 +1055,17 @@ def support(request):
         if admin_note:
             ticket.admin_note = admin_note
 
+        if (
+            installment
+            and action in ("refund", "block_tutor_and_credit_student")
+            and (
+                installment.money_is_committed
+                or installment.status in (PayoutInstallment.STATUS_REFUNDED, PayoutInstallment.STATUS_HELD_FOR_STUDENT)
+            )
+        ):
+            messages.error(request, "This payout was already paid or returned to the student.")
+            return redirect("admin_support")
+
         if action == "review":
             ticket.status = SupportTicket.STATUS_IN_REVIEW
             if installment and installment.status != PayoutInstallment.STATUS_RELEASED:
@@ -1062,8 +1075,10 @@ def support(request):
             messages.success(request, "Ticket moved to review and payout is held.")
 
         elif action == "release":
-            if installment:
-                installment.mark_released()
+            if installment and installment.status != PayoutInstallment.STATUS_RELEASED:
+                if not installment.mark_released():
+                    messages.error(request, "This payout can no longer be released.")
+                    return redirect("admin_support")
             ticket.status = SupportTicket.STATUS_RESOLVED
             ticket.resolved_at = timezone.now()
             ticket.save(update_fields=["status", "resolved_at", "admin_note"])
@@ -1073,14 +1088,9 @@ def support(request):
             if not installment:
                 messages.error(request, "This ticket is not linked to a weekly payout.")
                 return redirect("admin_support")
-            transaction_id = installment.payment.flutterwave_transaction_id
-            if not transaction_id:
-                messages.error(request, "No Flutterwave transaction ID found for this payment.")
-                return redirect("admin_support")
+            from payments.views import refund_payment
 
-            from payments.views import initiate_flutterwave_refund
-
-            ok, message, _ = initiate_flutterwave_refund(transaction_id, installment.amount)
+            ok, message = refund_payment(installment.payment, installment.amount)
             if not ok:
                 messages.error(request, message)
                 return redirect("admin_support")
@@ -1179,7 +1189,19 @@ def revenue(request):
         action = request.POST.get("action")
         payment_id = request.POST.get("payment_id")
         installment_id = request.POST.get("installment_id")
-        if Installment and installment_id:
+        if action == "set_paystack_mode":
+            mode = request.POST.get("mode")
+            if mode in ("test", "live"):
+                error = paystack.configuration_error(mode == "live")
+                if error:
+                    messages.error(request, error)
+                else:
+                    PaystackSetting.objects.update_or_create(
+                        pk=1, defaults={"mode": mode, "updated_by": request.user.get_username()}
+                    )
+                    logger.warning("%s switched Paystack to %s mode.", request.user.get_username(), mode)
+                    messages.success(request, f"Paystack is now in {mode} mode.")
+        elif Installment and installment_id:
             try:
                 installment = Installment.objects.get(pk=installment_id)
                 if action == "release_installment" and installment.status in [
@@ -1195,7 +1217,10 @@ def revenue(request):
                     installment.status = PayoutInstallment.STATUS_APPROVED
                     installment.save(update_fields=["status"])
                     messages.success(request, f"Week {installment.week_number} dispute approved for payout.")
-                elif action == "hold_installment":
+                elif action == "retry_transfer":
+                    ok, message = retry_payout(installment.pk)
+                    (messages.success if ok else messages.error)(request, message)
+                elif action == "hold_installment" and not installment.money_is_committed:
                     installment.status = PayoutInstallment.STATUS_DISPUTED
                     installment.save(update_fields=["status"])
                     messages.success(request, f"Week {installment.week_number} payout held for support review.")
@@ -1300,7 +1325,7 @@ def revenue(request):
                     booking_status_label = "Rejected"
                 recent_payments.append({
                     "id": p.id,
-                    "reference": p.payment.flutterwave_reference or p.payment.flutterwave_transaction_id or "-",
+                    "reference": p.payment.gateway_reference or p.payment.gateway_transaction_id or "-",
                     "week_number": p.week_number,
                     "period_start": p.period_start,
                     "period_end": p.period_end,
@@ -1313,6 +1338,9 @@ def revenue(request):
                     "payout": float(p.tutor_payout),
                     "status": p.status,
                     "status_label": p.get_status_display(),
+                    "transfer_status": p.transfer_status,
+                    "transfer_label": p.get_transfer_status_display(),
+                    "transfer_error": p.transfer_error,
                     "booking_status": booking_status,
                     "booking_status_label": booking_status_label,
                     "created_at": p.created_at,
@@ -1341,6 +1369,7 @@ def revenue(request):
 
     context = {
         "summary": summary,
+        "paystack_live": paystack.current_live(),
         "tutor_payouts": tutor_payouts,
         "recent_payments": recent_payments,
         "ledger_paginator": ledger_paginator,

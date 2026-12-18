@@ -1,19 +1,30 @@
-from decimal import Decimal
+import json
 import logging
+from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-import requests
-from django.conf import settings
+from django.utils import timezone
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
+
+from accounts.models import UserProfile
 from bookings.models import Booking
-from .models import Payment
+
+from . import paystack
+from .emails import send_payment_failed_email, send_payment_success_email
+from .models import Payment, PayoutInstallment
+from .payouts import apply_transfer_status
 from .services import create_weekly_payout_schedule
-from .emails import send_payment_success_email, send_payment_failed_email
 
 
 logger = logging.getLogger(__name__)
+
+PAID_STATUSES = ["paid", "released"]
 
 
 def payment_success(request):
@@ -24,52 +35,8 @@ def payment_failed(request):
     return render(request, "payments/payment_failed.html")
 
 
-FLUTTERWAVE_PAYMENT_URL = "https://api.flutterwave.com/v3/payments"
-FLUTTERWAVE_VERIFY_URL = "https://api.flutterwave.com/v3/transactions/{transaction_id}/verify"
-FLUTTERWAVE_REFUND_URL = "https://api.flutterwave.com/v3/transactions/{transaction_id}/refund"
-
-
-def flutterwave_headers():
-    return {
-        "Authorization": f"Bearer {settings.FLUTTERWAVE_SECRET_KEY.strip()}",
-        "Content-Type": "application/json",
-    }
-
-
-def flutterwave_is_configured():
-    return not flutterwave_configuration_error()
-
-
-def flutterwave_configuration_error():
-    """Return a safe, actionable configuration error for Flutterwave Hosted Checkout integration."""
-    secret_key = getattr(settings, "FLUTTERWAVE_SECRET_KEY", "").strip()
-    public_key = getattr(settings, "FLUTTERWAVE_PUBLIC_KEY", "").strip()
-
-    if not secret_key or not public_key:
-        return "Flutterwave is not configured. Add FLUTTERWAVE_SECRET_KEY and FLUTTERWAVE_PUBLIC_KEY to your .env file."
-
-    if not secret_key.startswith(("FLWSECK_", "FLWSECK-")):
-        return (
-            "Flutterwave hosted checkout requires your standard Secret Key starting with FLWSECK_ or FLWSECK- "
-            "from Flutterwave Dashboard > Settings > API Keys."
-        )
-
-    if not public_key.startswith(("FLWPUBK_", "FLWPUBK-")):
-        return (
-            "Flutterwave hosted checkout requires your standard Public Key starting with FLWPUBK_ or FLWPUBK- "
-            "from Flutterwave Dashboard > Settings > API Keys."
-        )
-
-    return ""
-
-
-def _upsert_booking_payment(
-    booking,
-    *,
-    status,
-    reference="",
-    transaction_id="",
-):
+def _upsert_booking_payment(booking, *, status, reference="", transaction_id="", gateway="paystack",
+                            wallet_amount=Decimal("0.00"), livemode=None):
     duplicates = Payment.objects.filter(booking=booking)
     if duplicates.count() > 1:
         keep = duplicates.order_by("-created_at").first()
@@ -80,8 +47,11 @@ def _upsert_booking_payment(
         defaults={
             "amount": booking.amount,
             "payment_status": status,
-            "flutterwave_reference": reference,
-            "flutterwave_transaction_id": transaction_id,
+            "gateway": gateway,
+            "gateway_reference": reference,
+            "gateway_transaction_id": transaction_id,
+            "wallet_amount": wallet_amount,
+            "livemode": paystack.live_from_reference(reference) if livemode is None else livemode,
         },
     )
     return payment
@@ -105,31 +75,91 @@ def _activate_platform_managed_payouts(payment):
         create_weekly_payout_schedule(payment)
 
 
-def initiate_flutterwave_refund(transaction_id, amount=None):
-    """Refund a successful Flutterwave transaction by transaction ID."""
-    if str(transaction_id).startswith("DEV-"):
-        return True, "Dev refund completed.", {"id": transaction_id}
-    if not settings.FLUTTERWAVE_SECRET_KEY:
-        return False, "Flutterwave secret key is not configured.", None
+def _booking_id_for(data):
+    """The booking a verified Paystack transaction belongs to, or None."""
+    metadata = data.get("metadata")
+    if not isinstance(metadata, dict):
+        return None
+    booking_id = str(metadata.get("booking_id", ""))
+    if booking_id.isdigit() and str(data.get("reference", "")).startswith(f"BOOKING-{booking_id}-"):
+        return int(booking_id)
+    return None
 
-    payload = {}
-    if amount is not None:
-        payload["amount"] = str(amount)
-    try:
-        response = requests.post(
-            FLUTTERWAVE_REFUND_URL.format(transaction_id=transaction_id),
-            json=payload,
-            headers=flutterwave_headers(),
-            timeout=20,
+
+def finalize_payment(request, booking_id, data):
+    """Mark a booking paid from a verified Paystack transaction.
+
+    Called by both the browser callback and the webhook, so it must be safe to
+    run twice. Returns (ok, message).
+    """
+    reference = str(data.get("reference", ""))
+    wallet_amount = Decimal(str(data["metadata"].get("wallet_amount") or "0"))
+
+    with transaction.atomic():
+        booking = Booking.objects.select_for_update().get(pk=booking_id)
+        paid = booking.payments.filter(payment_status__in=PAID_STATUSES).first()
+        if paid:
+            if paid.gateway_reference != reference:
+                logger.error("Booking %s charged twice. Refund reference %s.", booking.id, reference)
+            return True, "Payment verified successfully."
+
+        due = paystack.to_kobo(booking.amount - wallet_amount)
+        if str(data.get("currency", "")).upper() != "NGN" or int(data.get("amount", 0)) < due:
+            _upsert_booking_payment(booking, status="failed", reference=reference)
+            return False, "Payment amount did not match the booking amount."
+
+        if wallet_amount > 0:
+            profile = UserProfile.objects.select_for_update().get(pk=booking.student_id)
+            if profile.wallet_balance < wallet_amount:
+                logger.error("Booking %s: wallet credit %s was already spent.", booking.id, wallet_amount)
+            profile.wallet_balance -= min(profile.wallet_balance, wallet_amount)
+            profile.save(update_fields=["wallet_balance"])
+
+        payment = _upsert_booking_payment(
+            booking,
+            status="paid",
+            reference=reference,
+            transaction_id=str(data.get("id", "")),
+            wallet_amount=wallet_amount,
         )
-        data = response.json()
-    except requests.RequestException:
-        return False, "Payment gateway is unavailable, refund could not be processed.", None
+        _activate_platform_managed_payouts(payment)
+        _mark_booking_paid(booking)
 
-    if data.get("status"):
-        return True, data.get("message", "Refund initiated."), data.get("data")
+    try:
+        send_payment_success_email(request, booking)
+    except Exception:
+        logger.exception("Could not send payment email for booking %s", booking.id)
+    return True, "Payment verified successfully."
 
-    return False, data.get("message", "Refund request failed."), None
+
+def refund_payment(payment, amount):
+    """Refund part or all of a payment. Returns (ok, message).
+
+    Money paid through Paystack goes back through Paystack; any part paid with
+    wallet credit goes back to the wallet.
+    """
+    if payment.gateway == "flutterwave":
+        return False, "This was paid through the old Flutterwave account. Refund the student manually."
+
+    refunded_before = sum(
+        (i.amount for i in payment.installments.filter(status=PayoutInstallment.STATUS_REFUNDED)),
+        Decimal("0.00"),
+    )
+    card_left = max(payment.amount - payment.wallet_amount - refunded_before, Decimal("0.00"))
+    to_card = min(amount, card_left)
+    if to_card > 0:
+        try:
+            paystack.refund(payment.gateway_reference, to_card, live=payment.livemode)
+        except paystack.PaystackError as exc:
+            return False, str(exc)
+
+    to_wallet = amount - to_card
+    if to_wallet > 0:
+        profile = payment.booking.student
+        profile.refresh_from_db(fields=["wallet_balance"])
+        profile.wallet_balance += to_wallet
+        profile.save(update_fields=["wallet_balance"])
+    return True, "Refund initiated."
 
 
 @login_required
@@ -140,77 +170,73 @@ def checkout(request, booking_id):
         student__user=request.user,
     )
 
-    if booking.payments.filter(payment_status__in=["paid", "released"]).exists():
+    if booking.payments.filter(payment_status__in=PAID_STATUSES).exists():
         messages.info(request, "This booking has already been paid for.")
         return redirect("student_bookings")
 
     if request.method == "POST":
-        user_profile = getattr(request.user, "profile", None)
+        profile = getattr(request.user, "profile", None)
+        balance = profile.wallet_balance if profile else Decimal("0.00")
         use_wallet = request.POST.get("use_wallet") == "1"
-        if user_profile and user_profile.wallet_balance > 0 and (use_wallet or user_profile.wallet_balance >= booking.amount):
-            wallet_discount = min(user_profile.wallet_balance, booking.amount)
-            user_profile.wallet_balance -= wallet_discount
-            user_profile.save(update_fields=["wallet_balance"])
 
-            remaining_amount = booking.amount - wallet_discount
-            if remaining_amount <= Decimal("0.00"):
-                payment = _upsert_booking_payment(booking, status="paid", reference=f"WALLET-{booking.id}-{timezone_now_ref()}")
-                _activate_platform_managed_payouts(payment)
-                _mark_booking_paid(booking)
-                messages.success(request, f"Booking #{booking.id} paid instantly using ₦{wallet_discount} from your platform wallet credit!")
-                return redirect(f"{reverse('payment_success')}?booking_id={booking.id}")
+        if balance >= booking.amount:
+            with transaction.atomic():
+                profile = UserProfile.objects.select_for_update().get(pk=profile.pk)
+                if profile.wallet_balance >= booking.amount:
+                    profile.wallet_balance -= booking.amount
+                    profile.save(update_fields=["wallet_balance"])
+                    payment = _upsert_booking_payment(
+                        booking,
+                        status="paid",
+                        gateway="wallet",
+                        reference=f"WALLET-{booking.id}-{timezone_now_ref()}",
+                        wallet_amount=booking.amount,
+                        livemode=True,
+                    )
+                    _activate_platform_managed_payouts(payment)
+                    _mark_booking_paid(booking)
+                    messages.success(
+                        request,
+                        f"Booking #{booking.id} paid instantly using \u20a6{booking.amount} from your platform wallet credit!",
+                    )
+                    return redirect(f"{reverse('payment_success')}?booking_id={booking.id}")
 
-        if not flutterwave_is_configured():
-            messages.error(request, flutterwave_configuration_error())
+        live = paystack.current_live()
+        if not paystack.is_configured(live):
+            messages.error(request, paystack.configuration_error(live))
             return redirect("payment_failed")
 
-        tx_ref = f"BOOKING-{booking.id}-{timezone_now_ref()}"
-        data = {
-            "tx_ref": tx_ref,
-            "amount": str(booking.amount),
-            "currency": "NGN",
-            "redirect_url": request.build_absolute_uri(reverse("payment_verify")),
-            "customer": {
-                "email": request.user.email or f"{request.user.username}@example.com",
-                "name": request.user.get_full_name() or request.user.username,
-            },
-            "meta": {"booking_id": booking.id},
-            "customizations": {
-                "title": "MyteacherConnect Booking",
-                "description": f"Lesson booking #{booking.id}",
-                "logo": request.build_absolute_uri("/static/images/logos/myteacherconnect-logo-blue-transparent.png"),
-            },
-        }
+        # Wallet credit is only taken once Paystack confirms the rest was paid.
+        wallet_amount = min(balance, booking.amount) if use_wallet else Decimal("0.00")
+        reference = f"BOOKING-{booking.id}-{timezone_now_ref()}-{'live' if live else 'test'}"
+        _upsert_booking_payment(booking, status="pending", reference=reference, wallet_amount=wallet_amount)
         try:
-            _upsert_booking_payment(booking, status="pending", reference=tx_ref)
-            response = requests.post(FLUTTERWAVE_PAYMENT_URL, json=data, headers=flutterwave_headers(), timeout=20)
-            res_data = response.json()
-        except requests.RequestException:
-            logger.exception("Flutterwave initialization failed for booking %s", booking.id)
+            data = paystack.initialize_transaction(
+                email=request.user.email or f"{request.user.username}@example.com",
+                amount=booking.amount - wallet_amount,
+                reference=reference,
+                callback_url=request.build_absolute_uri(reverse("payment_verify")),
+                metadata={"booking_id": booking.id, "wallet_amount": str(wallet_amount)},
+                live=live,
+            )
+            return redirect(data["authorization_url"])
+        except paystack.PaystackUnavailable:
+            logger.exception("Paystack initialization failed for booking %s", booking.id)
             messages.error(request, "Payment gateway unavailable. Please try again.")
-            return redirect("payment_failed")
-        except ValueError:
-            logger.exception("Flutterwave returned invalid JSON during initialization for booking %s", booking.id)
-            messages.error(request, "Payment gateway returned an invalid response. Please try again.")
-            return redirect("payment_failed")
-
-        payment_link = (res_data.get("data") or {}).get("link")
-        if res_data.get("status") == "success" and payment_link:
-            return redirect(payment_link)
-
-        _upsert_booking_payment(booking, status="failed", reference=tx_ref)
-        logger.warning("Flutterwave initialization rejected booking %s: %s", booking.id, res_data)
-        messages.error(request, res_data.get("message") or "Payment initialization failed. Please try again.")
+        except paystack.PaystackRejected as exc:
+            _upsert_booking_payment(booking, status="failed", reference=reference)
+            logger.warning("Paystack rejected booking %s: %s", booking.id, exc)
+            messages.error(request, str(exc))
         return redirect("payment_failed")
 
-    commission = booking.amount * Decimal('0.20')
-    tutor_payout = booking.amount - commission
+    commission = booking.amount * Decimal("0.20")
     template_context = {
         "booking": booking,
         "commission": commission,
-        "tutor_payout": tutor_payout,
+        "tutor_payout": booking.amount - commission,
         "tutor_subjects": booking.tutor.subjects.all(),
-        "flutterwave_ready": flutterwave_is_configured(),
+        "paystack_ready": paystack.is_configured(),
+        "paystack_test_mode": not paystack.current_live(),
         "payment_status": _payment_status_for_booking(booking),
     }
     return render(request, "payments/checkout.html", template_context)
@@ -218,97 +244,85 @@ def checkout(request, booking_id):
 
 @login_required
 def verify_payment(request):
-    status = request.GET.get("status")
-    transaction_id = request.GET.get("transaction_id")
-    tx_ref = request.GET.get("tx_ref")
-    if status == "cancelled":
-        messages.error(request, "Payment was cancelled.")
-        return redirect("payment_failed")
-    if not transaction_id:
+    reference = request.GET.get("reference") or request.GET.get("trxref")
+    if not reference:
         messages.error(request, "Missing payment reference.")
-        return redirect("payment_failed")
-    if not flutterwave_is_configured():
-        messages.error(request, flutterwave_configuration_error())
         return redirect("payment_failed")
 
     try:
-        response = requests.get(
-            FLUTTERWAVE_VERIFY_URL.format(transaction_id=transaction_id),
-            headers=flutterwave_headers(),
-            timeout=20,
-        )
-        data = response.json()
-    except requests.RequestException:
-        logger.exception("Flutterwave verification request failed for transaction %s", transaction_id)
-        messages.error(request, "Payment gateway unavailable. Please try again.")
-        return redirect("payment_failed")
-    except ValueError:
-        logger.exception("Flutterwave returned invalid JSON during verification for transaction %s", transaction_id)
-        messages.error(request, "Payment gateway returned an invalid response. Please try again.")
+        data = paystack.verify_transaction(reference, live=paystack.live_from_reference(reference))
+    except paystack.PaystackError:
+        logger.exception("Paystack verification failed for %s", reference)
+        messages.error(request, "We could not confirm your payment yet. Check your bookings again shortly.")
         return redirect("payment_failed")
 
-    payment_data = data.get("data") or {}
-    meta = payment_data.get("meta") or {}
-    if (
-        data.get("status") == "success"
-        and payment_data.get("status") == "successful"
-        and str(payment_data.get("currency", "")).upper() == "NGN"
-    ):
-        booking_id = meta.get("booking_id")
-        booking = get_object_or_404(
-            Booking,
-            id=booking_id,
-            student__user=request.user,
-        )
-        payment = booking.payments.order_by("-created_at").first()
-        expected_ref = payment.flutterwave_reference if payment else ""
-        returned_ref = tx_ref or payment_data.get("tx_ref", "")
-        if expected_ref and returned_ref and expected_ref != returned_ref:
-            logger.warning(
-                "Flutterwave reference mismatch for booking %s: expected %s, returned %s",
-                booking.id,
-                expected_ref,
-                returned_ref,
-            )
-            _upsert_booking_payment(booking, status="failed", reference=returned_ref, transaction_id=str(transaction_id))
-            messages.error(request, "Payment reference did not match this booking.")
-            return redirect("payment_failed")
-        amount = booking.amount
-        if Decimal(str(payment_data.get("amount", "0"))) < amount:
-            _upsert_booking_payment(booking, status="failed", reference=returned_ref, transaction_id=str(transaction_id))
-            messages.error(request, "Payment amount did not match the booking amount.")
-            return redirect("payment_failed")
+    booking_id = _booking_id_for(data)
+    if booking_id is None:
+        messages.error(request, "Payment reference did not match a booking.")
+        return redirect("payment_failed")
+    booking = get_object_or_404(Booking, id=booking_id, student__user=request.user)
 
-        paid_payment = _upsert_booking_payment(
-            booking,
-            status="paid",
-            reference=returned_ref,
-            transaction_id=str(transaction_id),
-        )
-        _activate_platform_managed_payouts(paid_payment)
-        _mark_booking_paid(booking)
-        
-        # Send Success Email
-        send_payment_success_email(request, booking)
-        
-        messages.success(request, "Payment verified successfully.")
-        return redirect("payment_success")
+    state = data.get("status")
+    if state == "success":
+        ok, message = finalize_payment(request, booking.id, data)
+        if ok:
+            messages.success(request, message)
+            return redirect("payment_success")
+        messages.error(request, message)
+        return redirect("payment_failed")
 
-    if tx_ref:
-        booking_id = str(tx_ref).split("-")[1] if str(tx_ref).startswith("BOOKING-") and "-" in str(tx_ref) else None
-        if booking_id:
-            booking = Booking.objects.filter(id=booking_id, student__user=request.user).first()
-            if booking:
-                _upsert_booking_payment(booking, status="failed", reference=tx_ref, transaction_id=str(transaction_id))
-                send_payment_failed_email(request, booking)
-    messages.error(request, "Payment verification failed.")
+    if state in ("pending", "ongoing", "processing", "queued"):
+        messages.info(request, "Your payment is still processing. We will update the booking once it is confirmed.")
+        return redirect("student_bookings")
+
+    if not booking.payments.filter(payment_status__in=PAID_STATUSES).exists():
+        _upsert_booking_payment(booking, status="failed", reference=reference)
+        send_payment_failed_email(request, booking)
+    messages.error(request, "Payment was not completed.")
     return redirect("payment_failed")
 
 
+@csrf_exempt
+@require_POST
+def paystack_webhook(request):
+    live = paystack.signature_mode(request.body, request.headers.get("x-paystack-signature", ""))
+    if live is None:
+        return HttpResponse(status=401)
+
+    try:
+        event = json.loads(request.body)
+        name, data = event["event"], event["data"]
+    except (ValueError, KeyError, TypeError):
+        return HttpResponse(status=400)
+
+    if name == "charge.success":
+        if paystack.live_from_reference(data.get("reference", "")) != live:
+            logger.warning("Webhook mode does not match reference %s.", data.get("reference"))
+            return HttpResponse(status=200)
+        try:
+            verified = paystack.verify_transaction(data.get("reference", ""), live=live)
+        except paystack.PaystackUnavailable:
+            return HttpResponse(status=503)  # Paystack will deliver the event again.
+        except paystack.PaystackRejected as exc:
+            logger.warning("Webhook reference could not be verified: %s", exc)
+            return HttpResponse(status=200)
+        booking_id = _booking_id_for(verified)
+        if verified.get("status") == "success" and booking_id:
+            if Booking.objects.filter(pk=booking_id).exists():
+                ok, message = finalize_payment(request, booking_id, verified)
+                if not ok:
+                    logger.warning("Webhook payment for booking %s not applied: %s", booking_id, message)
+            else:
+                logger.error("Paid booking %s no longer exists. Reference %s.", booking_id, verified.get("reference"))
+
+    elif name.startswith("transfer."):
+        reference = data.get("reference")
+        installment = PayoutInstallment.objects.filter(transfer_reference=reference).first() if reference else None
+        if installment and installment.payment.livemode == live:
+            apply_transfer_status(installment, data)
+
+    return HttpResponse(status=200)
+
+
 def timezone_now_ref():
-    from django.utils import timezone
-
-    return timezone.now().strftime("%Y%m%d%H%M%S")
-
-
-
+    return timezone.now().strftime("%Y%m%d%H%M%S%f")

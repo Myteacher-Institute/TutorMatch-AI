@@ -2,6 +2,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.conf import settings
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
@@ -294,12 +295,14 @@ def _refund_booking_if_paid(booking):
     payment was actually refunded.
     """
     payment = booking.payments.filter(payment_status="paid").first()
-    if not payment or not payment.flutterwave_transaction_id:
+    if not payment or not payment.gateway_reference:
         return None, False
+    if any(i.money_is_committed for i in payment.installments.all()):
+        return "This tutor has already been paid for part of this booking. Contact support.", False
 
-    from payments.views import initiate_flutterwave_refund
+    from payments.views import refund_payment
 
-    ok, message, _ = initiate_flutterwave_refund(payment.flutterwave_transaction_id, payment.amount)
+    ok, message = refund_payment(payment, payment.amount)
     if not ok:
         return f"Refund failed: {message}. The booking was not rejected.", False
 
@@ -330,8 +333,9 @@ def student_confirm_payout(request, installment_id):
         messages.error(request, "This weekly payout is not ready for student confirmation.")
         return redirect("student_bookings")
 
-    installment.mark_approved()
-    installment.mark_released()
+    with transaction.atomic():
+        installment.mark_approved()
+        installment.mark_released()
     messages.success(
         request,
         f"Month {installment.week_number} confirmed. Tutor payout has been released automatically.",

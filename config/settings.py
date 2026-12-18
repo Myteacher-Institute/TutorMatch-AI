@@ -175,9 +175,17 @@ ADMIN_NOTIFICATION_EMAILS = [
     if email.strip()
 ]
 
-# FLUTTERWAVE HERE
-FLUTTERWAVE_SECRET_KEY = os.getenv("FLUTTERWAVE_SECRET_KEY", "")
-FLUTTERWAVE_PUBLIC_KEY = os.getenv("FLUTTERWAVE_PUBLIC_KEY", "")
+# Paystack
+# Used until an admin picks a mode on the Revenue page.
+PAYSTACK_MODE = os.getenv("PAYSTACK_MODE", "test").strip().lower()
+PAYSTACK_TEST_SECRET_KEY = os.getenv("PAYSTACK_TEST_SECRET_KEY", "")
+PAYSTACK_TEST_PUBLIC_KEY = os.getenv("PAYSTACK_TEST_PUBLIC_KEY", "")
+PAYSTACK_LIVE_SECRET_KEY = os.getenv("PAYSTACK_LIVE_SECRET_KEY", "")
+PAYSTACK_LIVE_PUBLIC_KEY = os.getenv("PAYSTACK_LIVE_PUBLIC_KEY", "")
+# Real money leaves the Paystack balance only when this is True. Enable on the server only.
+PAYSTACK_AUTO_TRANSFERS = env_bool("PAYSTACK_AUTO_TRANSFERS", False)
+# Days a student has to complain after a period ends before the payout is sent anyway.
+PAYOUT_AUTO_RELEASE_GRACE_DAYS = int(os.getenv("PAYOUT_AUTO_RELEASE_GRACE_DAYS", "4"))
 PAYOUT_ALLOW_EARLY_STUDENT_CONFIRM = env_bool("PAYOUT_ALLOW_EARLY_STUDENT_CONFIRM", DEBUG)
 
 # ImageKit
