@@ -62,7 +62,7 @@
       <div class="mtc-auth-form-card mtc-auth-form-card-wide">
         
         <div id="auth-role-badge" class="role-badge-pill" style="background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0;">
-          <span>🎓</span> Student &amp; Parent Registration
+          <i class="fa-solid fa-graduation-cap" aria-hidden="true"></i> Student &amp; Parent Registration
         </div>
 
         <h1>Sign Up</h1>
@@ -73,6 +73,8 @@
             {{ form.non_field_errors }}
           </div>
         {% endif %}
+
+        {% include "accounts/_google_button.html" %}
 
         <form action="" method="post" class="mtc-auth-form grid-cols-2">
           {% csrf_token %}
@@ -187,12 +189,19 @@
    const studentSubtext = "Connect with verified STEM tutors, compare the right match for your learning goals, and book trusted sessions that fit your schedule.";
    const tutorSubtext = "Are you a qualified tutor in Science, Technology, Coding, Mathematics, or Digital Skills? Apply here to share your knowledge and earn on your schedule.";
 
+   const googleBtn = document.getElementById('google-btn');
+
    function updateAuthLayout(role) {
+     if (googleBtn) {
+       const url = new URL(googleBtn.href);
+       url.searchParams.set('role', role);
+       googleBtn.href = url.toString();
+     }
      if (role === 'tutor') {
        if (welcomeHeading) welcomeHeading.textContent = "Become a Verified STEM & Digital Skills Tutor.";
        if (welcomeSubtext) welcomeSubtext.textContent = tutorSubtext;
        if (roleBadge) {
-         roleBadge.innerHTML = '<span>💻</span> STEM &amp; Digital Skills Tutor Application';
+         roleBadge.innerHTML = '<i class="fa-solid fa-laptop-code" aria-hidden="true"></i> STEM &amp; Digital Skills Tutor Application';
          roleBadge.style.background = '#eff6ff';
          roleBadge.style.color = '#1d4ed8';
          roleBadge.style.border = '1px solid #bfdbfe';
@@ -201,7 +210,7 @@
        if (welcomeHeading) welcomeHeading.textContent = "Welcome to MyteacherConnect.";
        if (welcomeSubtext) welcomeSubtext.textContent = studentSubtext;
        if (roleBadge) {
-         roleBadge.innerHTML = '<span>🎓</span> Student &amp; Parent Registration';
+         roleBadge.innerHTML = '<i class="fa-solid fa-graduation-cap" aria-hidden="true"></i> Student &amp; Parent Registration';
          roleBadge.style.background = '#f0fdf4';
          roleBadge.style.color = '#15803d';
          roleBadge.style.border = '1px solid #bbf7d0';

@@ -77,6 +77,7 @@ TEMPLATES = [
                 "tutors.context_processors.saved_tutor_ids",
                 "tutors.context_processors.tutor_badges",
                 "config.context_processors.seo_context",
+                "config.context_processors.google_login",
             ],
         },
     },
@@ -174,6 +175,10 @@ ADMIN_NOTIFICATION_EMAILS = [
     for email in os.getenv("ADMIN_NOTIFICATION_EMAILS", os.getenv("ADMIN_EMAIL", "")).split(",")
     if email.strip()
 ]
+
+# Continue with Google (console.cloud.google.com > APIs & Services > Credentials).
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
 
 # Paystack
 # Used until an admin picks a mode on the Revenue page.

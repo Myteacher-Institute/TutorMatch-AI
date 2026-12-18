@@ -1,3 +1,5 @@
+from django.urls import reverse
+from django.http import JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.db.models import Avg, Count, Q, Sum
 from django.contrib import messages
@@ -192,14 +194,15 @@ def tutor_list(request):
     max_rate = request.GET.get('max_rate')
     sort = request.GET.get('sort', 'recommended')
 
-    if query:
+    # Every word must match something, so "ada okafor" finds Ada Okafor.
+    for word in query.split():
         tutors_qs = tutors_qs.filter(
-            Q(user__user__first_name__icontains=query)
-            | Q(user__user__last_name__icontains=query)
-            | Q(user__user__username__icontains=query)
-            | Q(subjects__subject_name__icontains=query)
-            | Q(location__icontains=query)
-            | Q(bio__icontains=query)
+            Q(user__user__first_name__icontains=word)
+            | Q(user__user__last_name__icontains=word)
+            | Q(user__user__username__icontains=word)
+            | Q(subjects__subject_name__icontains=word)
+            | Q(location__icontains=word)
+            | Q(bio__icontains=word)
         )
 
     if subject_filter:
@@ -229,6 +232,13 @@ def tutor_list(request):
     page_number = request.GET.get("page")
     tutors = paginator.get_page(page_number)
 
+    if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+        response = render(request, 'tutors/_tutor_results.html', {'tutors': tutors, 'page_obj': tutors})
+        # Same URL as the full page, so the browser must not mix the two up.
+        response["Vary"] = "X-Requested-With"
+        response["Cache-Control"] = "no-store"
+        return response
+
     subjects = Subject.objects.filter(tutors__is_publicly_visible=True, tutors__verification_status="approved").distinct().order_by("subject_name")
     locations = (
         Tutor.objects.filter(is_publicly_visible=True, verification_status="approved")
@@ -244,6 +254,38 @@ def tutor_list(request):
         'subjects': subjects,
         'locations': locations,
     })
+
+
+def tutor_suggest(request):
+    """Search-as-you-type suggestions drawn from publicly listed tutors."""
+    text = request.GET.get("q", "").strip()[:60]
+    if len(text) < 2:
+        return JsonResponse({"suggestions": []})
+
+    visible = Tutor.objects.filter(is_publicly_visible=True, verification_status="approved")
+    by_name = visible.select_related("user__user")
+    for word in text.split():
+        by_name = by_name.filter(
+            Q(user__user__first_name__icontains=word) | Q(user__user__last_name__icontains=word)
+        )
+    suggestions = [
+        {"type": "tutor", "label": t.get_full_name, "url": reverse("tutor_detail", args=[t.pk])}
+        for t in by_name.order_by("user__user__first_name")[:4]
+    ]
+
+    subjects = (
+        Subject.objects.filter(subject_name__icontains=text, tutors__in=visible)
+        .values_list("subject_name", flat=True).distinct().order_by("subject_name")[:4]
+    )
+    suggestions += [{"type": "subject", "label": name} for name in subjects]
+
+    locations = (
+        visible.filter(location__icontains=text)
+        .values_list("location", flat=True).distinct().order_by("location")[:4]
+    )
+    suggestions += [{"type": "location", "label": name} for name in locations]
+
+    return JsonResponse({"suggestions": suggestions})
 
 
 @ensure_csrf_cookie

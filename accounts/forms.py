@@ -92,6 +92,17 @@ class Registration(UserCreationForm):
         return user
 
 
+class GoogleSignupForm(forms.Form):
+    """The details Google does not give us."""
+
+    role_selection = forms.ChoiceField(choices=[("student", "Student/Parent"), ("tutor", "Tutor")])
+    phonenumber = forms.CharField(
+        max_length=15,
+        validators=[RegexValidator(regex=r"^\d{7,15}$", message="Enter numbers only, 7 to 15 digits.")],
+    )
+    agree_terms = forms.BooleanField()
+
+
 class Login(AuthenticationForm):
     username = forms.CharField(
         label="Username or Email Address",

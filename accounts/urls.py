@@ -1,12 +1,15 @@
 from django.urls import path, reverse_lazy
 from django.contrib.auth import views as auth_views
 from .forms import ZeptoPasswordResetForm
-from . import views
+from . import google_auth, views
 
 urlpatterns = [
     path("success-stories/", views.success_stories, name="success_stories"),
     path("register/", views.register, name="register"),
     path("login/", views.login_view, name="login"),
+    path("auth/google/", google_auth.google_start, name="google_start"),
+    path("auth/google/callback/", google_auth.google_callback, name="google_callback"),
+    path("auth/google/complete/", google_auth.google_complete, name="google_complete"),
     path("logout/", views.logout_view, name="logout"),
     path("verify/", views.verify_account, name="verify_account"),
     path("verify-email/<str:token>/", views.verify_email_token, name="verify_email_token"),

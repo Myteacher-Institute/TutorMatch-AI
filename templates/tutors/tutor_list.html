@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}Find Tutor & Best Home Tutors in Port Harcourt (PH), Lagos & Abuja | MyteacherConnect{% endblock %}
 {% block meta_description %}Browse and hire the best verified private home & online tutors in Port Harcourt (PH), Lagos, Abuja, and across Nigeria on MyteacherConnect (MyTeacher / MyTeach). Filter by subject, experience, location, and rating.{% endblock %}
 {% block meta_keywords %}find tutor, tutor in ph, best tutor, myteacher, myteach, myteacherconnect, connect, tutor in port harcourt, hire tutor port harcourt, private home lessons ph, best tutors lagos, math tutor nigeria, waec jamb home lessons{% endblock %}
@@ -384,6 +385,42 @@
     color: #64748b;
     line-height: 1.6;
   }
+  .tutor-filter-shell { z-index: 20; }
+  .tutor-category-chips a { gap: 7px; }
+  .mtc-select { position: relative; flex: 0 0 170px; min-width: 0; }
+  .mtc-select-button {
+    display: flex; align-items: center; gap: 8px; width: 100%; height: 48px; padding: 0 12px;
+    border: 1px solid #dbe3ef; border-radius: 12px; background: #f8fafc; color: #0f172a;
+    font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; text-align: left;
+  }
+  .mtc-select-button > i { color: #2563eb; font-size: 13px; }
+  .mtc-select-button .mtc-select-caret { color: #94a3b8; font-size: 11px; transition: transform 0.18s ease; }
+  .mtc-select-button[aria-expanded="true"] { border-color: #2563eb; background: #fff; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12); }
+  .mtc-select-button[aria-expanded="true"] .mtc-select-caret { transform: rotate(180deg); }
+  .mtc-select-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mtc-select-panel, .tutor-suggestions {
+    position: absolute; z-index: 40; top: calc(100% + 8px); border: 1px solid #e2e8f0; border-radius: 14px;
+    background: #fff; padding: 6px; box-shadow: 0 20px 44px rgba(15, 23, 42, 0.16);
+  }
+  .mtc-select-panel { left: 0; min-width: 100%; width: max-content; max-width: min(340px, 86vw); }
+  .mtc-select-panel ul, .tutor-suggestions { list-style: none; margin: 0; max-height: 280px; overflow-y: auto; }
+  .mtc-select-panel ul { padding: 0; }
+  .mtc-select-panel li, .tutor-suggestions li {
+    padding: 10px 12px; border-radius: 9px; color: #334155; font-size: 14px; font-weight: 700; cursor: pointer; outline: none;
+  }
+  .mtc-select-panel li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mtc-select-panel li:hover, .mtc-select-panel li:focus,
+  .tutor-suggestions li:hover, .tutor-suggestions li[aria-selected="true"] { background: #eff6ff; color: #1d4ed8; }
+  .mtc-select-panel li[aria-selected="true"] { background: #2563eb; color: #fff; }
+  .tutor-toolbar input.mtc-select-filter { width: 100%; height: 38px; margin-bottom: 6px; padding: 0 12px; }
+  .tutor-suggestions { left: 0; right: 0; }
+  .tutor-suggestions li { display: flex; align-items: center; gap: 10px; }
+  .tutor-toolbar-search .tutor-suggestions li i { position: static; transform: none; width: 16px; color: #2563eb; }
+  .tutor-suggestions li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tutor-suggestions li small { color: #94a3b8; font-size: 11px; text-transform: uppercase; }
+  #tutor-results[aria-busy="true"] { opacity: 0.55; }
+  @media (max-width: 1120px) { .mtc-select { flex: 1 1 calc(50% - 10px); } }
+  @media (max-width: 760px) { .mtc-select { flex: 1 1 100%; } }
   @media (max-width: 1120px) {
     .tutor-toolbar {
       flex-wrap: wrap;
@@ -466,18 +503,19 @@
       <form method="get" class="tutor-toolbar" aria-label="Tutor filters">
         <div class="tutor-toolbar-search">
           <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-          <input type="search" name="q" placeholder="Search by tutor, STEM subject, or location" value="{{ request.GET.q|default:'' }}">
+          <input type="search" name="q" placeholder="Search by tutor, STEM subject, or location" value="{{ request.GET.q|default:'' }}" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="tutor-suggestions" data-suggest-url="{% url 'tutor_suggest' %}">
+          <ul id="tutor-suggestions" class="tutor-suggestions" role="listbox" hidden></ul>
         </div>
 
-        <select name="subject" aria-label="Subject">
+        <select name="subject" aria-label="Subject" data-icon="fa-book-open">
           <option value="">All Subjects</option>
           {% for subject in subjects %}
             <option value="{{ subject.subject_name }}" {% if request.GET.subject == subject.subject_name %}selected{% endif %}>{{ subject.subject_name }}</option>
           {% endfor %}
         </select>
 
-        <select name="location" aria-label="Location">
-          <option value="">Location</option>
+        <select name="location" aria-label="Location" data-icon="fa-location-dot">
+          <option value="">All Locations</option>
           {% for location in locations %}
             <option value="{{ location }}" {% if request.GET.location == location %}selected{% endif %}>{{ location }}</option>
           {% endfor %}
@@ -485,7 +523,7 @@
 
         <input type="number" name="max_rate" min="0" placeholder="Max rate" value="{{ request.GET.max_rate }}" aria-label="Max rate">
 
-        <select name="sort" aria-label="Sort tutors">
+        <select name="sort" aria-label="Sort tutors" data-icon="fa-arrow-down-wide-short">
           <option value="recommended" {% if request.GET.sort == "recommended" or not request.GET.sort %}selected{% endif %}>Recommended</option>
           <option value="rating" {% if request.GET.sort == "rating" %}selected{% endif %}>Top rated</option>
           <option value="rate_low" {% if request.GET.sort == "rate_low" %}selected{% endif %}>Lowest rate</option>
@@ -501,134 +539,22 @@
 
       <nav class="tutor-category-chips" aria-label="Popular STEM subjects">
         <a href="{% url 'tutor_list' %}" class="{% if not request.GET.subject %}is-active{% endif %}">All Tutors</a>
-        <a href="?subject=Python" class="{% if request.GET.subject == 'Python' %}is-active{% endif %}">💻 Python &amp; Coding</a>
-        <a href="?subject=Physics" class="{% if request.GET.subject == 'Physics' %}is-active{% endif %}">🔬 Physics</a>
-        <a href="?subject=Chemistry" class="{% if request.GET.subject == 'Chemistry' %}is-active{% endif %}">🧪 Chemistry</a>
-        <a href="?subject=Mathematics" class="{% if request.GET.subject == 'Mathematics' %}is-active{% endif %}">📐 Mathematics</a>
-        <a href="?subject=Further+Mathematics" class="{% if request.GET.subject == 'Further Mathematics' %}is-active{% endif %}">📐 Further Maths</a>
-        <a href="?subject=UI/UX+Design" class="{% if request.GET.subject == 'UI/UX Design' %}is-active{% endif %}">🎨 UI/UX Design</a>
-        <a href="?subject=Robotics" class="{% if request.GET.subject == 'Robotics' %}is-active{% endif %}">⚙️ Robotics &amp; CAD</a>
+        <a href="?subject=Python" class="{% if request.GET.subject == 'Python' %}is-active{% endif %}" data-subject="Python"><i class="fa-solid fa-laptop-code" aria-hidden="true"></i> Python &amp; Coding</a>
+        <a href="?subject=Physics" class="{% if request.GET.subject == 'Physics' %}is-active{% endif %}" data-subject="Physics"><i class="fa-solid fa-atom" aria-hidden="true"></i> Physics</a>
+        <a href="?subject=Chemistry" class="{% if request.GET.subject == 'Chemistry' %}is-active{% endif %}" data-subject="Chemistry"><i class="fa-solid fa-flask" aria-hidden="true"></i> Chemistry</a>
+        <a href="?subject=Mathematics" class="{% if request.GET.subject == 'Mathematics' %}is-active{% endif %}" data-subject="Mathematics"><i class="fa-solid fa-calculator" aria-hidden="true"></i> Mathematics</a>
+        <a href="?subject=Further+Mathematics" class="{% if request.GET.subject == 'Further Mathematics' %}is-active{% endif %}" data-subject="Further Mathematics"><i class="fa-solid fa-square-root-variable" aria-hidden="true"></i> Further Maths</a>
+        <a href="?subject=UI/UX+Design" class="{% if request.GET.subject == 'UI/UX Design' %}is-active{% endif %}" data-subject="UI/UX Design"><i class="fa-solid fa-palette" aria-hidden="true"></i> UI/UX Design</a>
+        <a href="?subject=Robotics" class="{% if request.GET.subject == 'Robotics' %}is-active{% endif %}" data-subject="Robotics"><i class="fa-solid fa-robot" aria-hidden="true"></i> Robotics &amp; CAD</a>
       </nav>
     </div>
 
-    <div class="tutor-results-head">
-      <p>
-        <i class="fa-solid fa-users" aria-hidden="true"></i>
-        {{ tutors.paginator.count }} tutor{% if tutors.paginator.count != 1 %}s{% endif %} found
-      </p>
-      {% if request.GET %}
-        <a href="{% url 'tutor_list' %}">Clear filters</a>
-      {% endif %}
+    <div id="tutor-results">
+      {% include "tutors/_tutor_results.html" %}
     </div>
-
-    {% if tutors %}
-      <div class="tutor-marketplace-grid">
-        {% for tutor in tutors %}
-          <article class="tutor-marketplace-card">
-            <div class="tutor-card-media">
-              {% if tutor.profile_photo %}
-                <img src="{{ tutor.profile_photo }}" alt="{{ tutor.user.user.get_full_name }}">
-              {% else %}
-                <div class="tutor-card-placeholder">
-                  {{ tutor.user.user.first_name|first|upper }}{{ tutor.user.user.last_name|first|upper }}
-                </div>
-              {% endif %}
-
-              {% if not request.user.is_authenticated or request.user.profile.role != "tutor" %}
-              <button type="button" class="tutor-favourite-btn {% if tutor.id in saved_tutor_ids %}is-saved{% endif %}" data-tutor-id="{{ tutor.id }}" onclick="toggleSaveTutor(this)" aria-label="Save {{ tutor.user.user.get_full_name }}">
-                <i class="{% if tutor.id in saved_tutor_ids %}fa-solid{% else %}fa-regular{% endif %} fa-bookmark"></i>
-              </button>
-              {% endif %}
-            </div>
-
-            <div class="tutor-card-content">
-              <div class="tutor-card-title-row">
-                <h2>{{ tutor.user.user.get_full_name }}</h2>
-                {% if tutor.is_verified %}
-                  <span title="Verified tutor"><i class="fa-solid fa-circle-check" aria-hidden="true"></i></span>
-                {% endif %}
-              </div>
-
-              <div class="tutor-rating-row">
-                <span class="tutor-stars" aria-hidden="true">
-                  <i class="fa-solid fa-star"></i>
-                </span>
-                {% if tutor.avg_rating %}
-                  <strong>{{ tutor.avg_rating|floatformat:1 }}</strong>
-                  <span>({{ tutor.review_count }} review{% if tutor.review_count != 1 %}s{% endif %})</span>
-                {% else %}
-                  <strong>New</strong>
-                  <span>No reviews yet</span>
-                {% endif %}
-              </div>
-
-              <div class="tutor-subject-list" style="display:flex; flex-wrap:wrap; gap:5px;">
-                {% for badge in tutor.stem_badges %}
-                  <span style="background:{{ badge.bg }}; color:{{ badge.color }}; border:1px solid {{ badge.border }}; font-size:11px; font-weight:800; padding:2px 8px; border-radius:99px; display:inline-flex; align-items:center; gap:4px;">
-                    {% if 'fa-' in badge.icon %}<i class="{{ badge.icon }}"></i>{% else %}<span>{{ badge.icon }}</span>{% endif %} {{ badge.name }}
-                  </span>
-                {% endfor %}
-                {% for subject in tutor.subjects.all|slice:":2" %}
-                  <span>{{ subject.subject_name }}</span>
-                {% empty %}
-                  {% if not tutor.stem_badges %}
-                    <span>No subjects listed</span>
-                  {% endif %}
-                {% endfor %}
-              </div>
-
-              <div class="tutor-location-row">
-                <i class="fa-solid fa-location-dot" aria-hidden="true"></i>
-                <span>{{ tutor.location|default:"Remote" }}</span>
-              </div>
-
-              <p class="tutor-card-bio">
-                {{ tutor.bio|default:"Verified tutor available for focused, personalised lessons tailored to your learning goals." }}
-              </p>
-
-              <a href="{% url 'tutor_detail' tutor.pk %}" class="tutor-profile-button">View Profile</a>
-            </div>
-          </article>
-        {% endfor %}
-      </div>
-
-      {% if tutors.has_other_pages %}
-        <nav class="mtc-bookings-pagination tutor-marketplace-pagination" aria-label="Tutor list pagination">
-          <div class="mtc-bookings-pagination-summary">
-            Page {{ tutors.number }} of {{ tutors.paginator.num_pages }}
-          </div>
-          <div class="mtc-bookings-pagination-controls">
-            {% if tutors.has_previous %}
-              <a href="?{% if request.GET %}{% for key, value in request.GET.items %}{% if key != 'page' %}{{ key }}={{ value }}&{% endif %}{% endfor %}{% endif %}page={{ tutors.previous_page_number }}">
-                <i class="fa-solid fa-chevron-left"></i> Previous
-              </a>
-            {% else %}
-              <span class="is-disabled">
-                <i class="fa-solid fa-chevron-left"></i> Previous
-              </span>
-            {% endif %}
-            {% if tutors.has_next %}
-              <a href="?{% if request.GET %}{% for key, value in request.GET.items %}{% if key != 'page' %}{{ key }}={{ value }}&{% endif %}{% endfor %}{% endif %}page={{ tutors.next_page_number }}">
-                Next <i class="fa-solid fa-chevron-right"></i>
-              </a>
-            {% else %}
-              <span class="is-disabled">
-                Next <i class="fa-solid fa-chevron-right"></i>
-              </span>
-            {% endif %}
-          </div>
-        </nav>
-      {% endif %}
-    {% else %}
-      <div class="tutor-empty-marketplace">
-        <div><i class="fa-solid fa-magnifying-glass"></i></div>
-        <h2>No tutors found</h2>
-        <p>Try adjusting your search, subject, location, or rate filters.</p>
-        <a href="{% url 'tutor_list' %}" class="tutor-profile-button">Clear filters</a>
-      </div>
-    {% endif %}
   </div>
 </section>
+<script src="{% static 'js/tutor-search.js' %}?v=20261218"></script>
 
 {% endblock %}
 

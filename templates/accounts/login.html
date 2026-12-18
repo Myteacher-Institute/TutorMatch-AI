@@ -39,6 +39,8 @@
           </div>
         {% endif %}
 
+        {% include "accounts/_google_button.html" %}
+
         <form action="" method="post" class="mtc-auth-form">
           {% csrf_token %}
 

@@ -1,3 +1,4 @@
+from django.conf import settings
 import os
 
 
@@ -30,3 +31,7 @@ def seo_context(request):
         "BRAND_NAME": "MyteacherConnect",
         "BRAND_ALIASES": "MyTeacher, MyTeach, MyteacherConnect, TutorMatch AI",
     }
+
+
+def google_login(request):
+    return {"google_enabled": bool(settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET)}
