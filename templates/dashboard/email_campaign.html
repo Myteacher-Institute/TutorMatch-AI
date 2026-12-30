@@ -13,9 +13,11 @@
         <p>To: <strong>{{ campaign.get_audience_display }}</strong> · {{ total }} recipient{{ total|pluralize }}</p>
         <p style="white-space: pre-line; border-left: 3px solid #e2e8f0; padding-left: 12px;">{{ campaign.message }}</p>
 
-        <progress id="bar" max="{{ total }}" value="{{ progress.sent|add:progress.failed }}"></progress>
+        <progress id="bar" data-sent="{{ progress.sent }}" max="{{ total }}" value="{{ progress.sent|add:progress.failed }}"></progress>
         <p id="status" aria-live="polite">{{ progress.sent }} sent, {{ progress.failed }} failed, {{ progress.pending }} waiting.</p>
         {% if progress.sending %}<p>{{ progress.sending }} may or may not have gone out, so they are not resent.</p>{% endif %}
+
+        {% if progress.pending %}<p><small>Sends {{ group_size }} emails, waits {{ pause_seconds }} seconds, then sends the next {{ group_size }} until everyone has it.</small></p>{% endif %}
 
         <div class="mtc-actions">
           {% if progress.pending %}
@@ -43,20 +45,42 @@
 <script>
   const form = document.getElementById('send-form');
   if (form) {
+    const groupSize = {{ group_size }};
+    const batchSize = {{ batch_size }};
+    const pauseSeconds = {{ pause_seconds }};
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const button = document.getElementById('send');
       const status = document.getElementById('status');
+      const bar = document.getElementById('bar');
       button.disabled = true;
       button.textContent = 'Sending. Keep this page open.';
+
+      let progress;
+      const summary = () => `${progress.sent} sent, ${progress.failed} failed, ${progress.pending} waiting.`;
       try {
-        let progress;
         do {
-          const response = await fetch(form.action, { method: 'POST', body: new FormData(form) });
-          if (!response.ok) throw new Error(response.status);
-          progress = await response.json();
-          document.getElementById('bar').value = progress.sent + progress.failed;
-          status.textContent = `${progress.sent} sent, ${progress.failed} failed, ${progress.pending} waiting.`;
+          const sentBefore = Number(bar.dataset.sent);
+          for (let done = 0; done < groupSize; done += batchSize) {
+            const response = await fetch(form.action, { method: 'POST', body: new FormData(form) });
+            if (!response.ok) throw new Error(response.status);
+            progress = await response.json();
+            bar.value = progress.sent + progress.failed;
+            status.textContent = summary();
+            if (!progress.pending) break;
+          }
+          // If a whole group failed, the email service is refusing: do not burn through the rest.
+          if (progress.pending && progress.sent === sentBefore) {
+            status.textContent = `${summary()} The last group all failed, so sending stopped. Reload to see why.`;
+            return;
+          }
+          bar.dataset.sent = progress.sent;
+          for (let left = pauseSeconds; progress.pending && left > 0; left -= 1) {
+            status.textContent = `${summary()} Next ${Math.min(groupSize, progress.pending)} in ${left}s.`;
+            await wait(1000);
+          }
         } while (progress.pending > 0);
         location.reload();
       } catch (error) {

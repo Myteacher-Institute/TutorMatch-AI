@@ -59,7 +59,7 @@
           </select>
           <label for="subject">Subject</label>
           <input type="text" name="subject" id="subject" maxlength="200" value="{{ form.subject }}" required>
-          <label for="message">Message <small>Type {name} to use each person's first name.</small></label>
+          <label for="message">Message <small>Type [First name] to use each person's first name.</small></label>
           <textarea name="message" id="message" rows="8" required>{{ form.message }}</textarea>
           <div class="mtc-actions">
             <button type="submit" name="action" value="test" class="mtc-btn is-light">Send test to me</button>

@@ -2,6 +2,7 @@
 
 import csv
 import logging
+import re
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
@@ -11,7 +12,7 @@ from django.db.models import Count
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from django.utils.html import escape, linebreaks
+from django.utils.html import escape, linebreaks, urlize
 from django.views.decorators.http import require_POST
 
 from accounts.decorators import admin_required
@@ -21,7 +22,12 @@ from accounts.models import EmailCampaign, EmailDelivery, UserProfile
 logger = logging.getLogger(__name__)
 
 AUDIENCES = dict(EmailCampaign.AUDIENCE_CHOICES)
+# The campaign page sends GROUP_SIZE emails, waits, then sends the next group. Each
+# group goes in small requests so that no single one runs long enough to time out.
 BATCH_SIZE = 5
+GROUP_SIZE = 20
+PAUSE_SECONDS = 30
+FIRST_NAME_TAG = re.compile(r"\{name\}|\[first ?name\]", re.IGNORECASE)
 
 
 def _audience(value):
@@ -52,11 +58,10 @@ def _recipients(audience):
 
 def _render_email(subject, message, name):
     first = (name.split() or ["there"])[0]
-    text = message.replace("{name}", first)
+    text = FIRST_NAME_TAG.sub(lambda _: first, message)
     html = (
         '<div style="font-family:Arial,sans-serif;line-height:1.6;color:#1e293b;max-width:600px;margin:0 auto;padding:20px;">'
-        f'<h2 style="color:#2563eb;">{escape(subject)}</h2>{linebreaks(text, autoescape=True)}'
-        '<p style="font-size:12px;color:#64748b;">MyteacherConnect</p></div>'
+        f'<h2 style="color:#2563eb;">{escape(subject)}</h2>{linebreaks(urlize(text, autoescape=True))}</div>'
     )
     return html, text
 
@@ -163,6 +168,9 @@ def email_campaign(request, campaign_id):
         "campaign": campaign,
         "progress": progress,
         "total": sum(progress.values()),
+        "group_size": GROUP_SIZE,
+        "batch_size": BATCH_SIZE,
+        "pause_seconds": PAUSE_SECONDS,
         "failures": campaign.deliveries.filter(status="failed")[:50],
     })
 

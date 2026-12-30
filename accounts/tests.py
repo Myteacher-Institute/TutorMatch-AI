@@ -210,6 +210,17 @@ class AdminContactsTests(TestCase):
         tina = next(c.kwargs for c in send.call_args_list if c.kwargs["to_email"] == "tina@example.com")
         self.assertEqual(tina["text_body"], "Hi Tina")
 
+    def test_first_name_tag_and_links_work(self):
+        self.client.post(reverse("admin_contacts"), {
+            "audience": "tutor", "subject": "Courses", "action": "prepare",
+            "message": "Hello [First name],\nApply here: https://myteacherlearn.com/teach/",
+        })
+        with patch("dashboard.contacts.send_transactional_email") as send:
+            self.client.post(reverse("admin_send_campaign", args=[EmailCampaign.objects.get().pk]))
+        tina = next(c.kwargs for c in send.call_args_list if c.kwargs["to_email"] == "tina@example.com")
+        self.assertIn("Hello Tina,", tina["text_body"])
+        self.assertIn('href="https://myteacherlearn.com/teach/"', tina["html_body"])
+
     def test_a_provider_failure_is_recorded_not_hidden(self):
         self.client.post(reverse("admin_contacts"), {
             "audience": "student", "subject": "Hello", "message": "Hi", "action": "prepare",
