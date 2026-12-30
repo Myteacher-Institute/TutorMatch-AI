@@ -16,4 +16,26 @@
   .mtc-form label small { font-weight: 500; color: #64748b; }
   .mtc-form input, .mtc-form select, .mtc-form textarea { width: 100%; padding: 10px 12px; border: 1px solid #dbe3ef; border-radius: 10px; background: #f8fafc; color: #0f172a; font: inherit; font-size: 14px; }
   .mtc-card progress { width: 100%; height: 14px; }
+  .mtc-export { position: relative; }
+  .mtc-export summary { list-style: none; }
+  .mtc-export summary::-webkit-details-marker { display: none; }
+  .mtc-menu { position: absolute; z-index: 30; top: calc(100% + 8px); left: 0; width: 270px; padding: 6px; border: 1px solid #e2e8f0; border-radius: 14px; background: #fff; box-shadow: 0 20px 44px rgba(15, 23, 42, 0.16); }
+  .mtc-menu span { display: block; padding: 8px 12px 4px; color: #94a3b8; font-size: 11px; font-weight: 800; text-transform: uppercase; }
+  .mtc-menu a, .mtc-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 0; border-radius: 9px; background: none; color: #334155; font: inherit; font-size: 13px; font-weight: 700; text-align: left; cursor: pointer; }
+  .mtc-menu a:hover, .mtc-menu button:hover { background: #eff6ff; color: #1d4ed8; }
+  .mtc-menu i { width: 16px; color: #2563eb; }
+  .mtc-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin: 14px 0; }
+  .mtc-stats div { padding: 12px; border: 1px solid #e2e8f0; border-radius: 12px; background: #f8fafc; }
+  .mtc-stats strong { display: block; font-size: 24px; line-height: 1.2; }
+  .mtc-stats small { color: #64748b; font-weight: 700; }
+  .mtc-next { margin: 12px 0; padding: 14px 16px; border: 1px solid #bfdbfe; border-radius: 12px; background: #eff6ff; color: #1e3a8a; }
+  .mtc-next strong { font-size: 20px; }
+  .mtc-next p { margin: 6px 0 0; font-size: 13px; color: #1e3a8a; }
+  .mtc-pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; background: #f1f5f9; color: #475569; }
+  .mtc-pill.is-sent { background: #dcfce7; color: #166534; }
+  .mtc-pill.is-sending { background: #fef3c7; color: #92400e; }
+  .mtc-pill.is-failed { background: #fee2e2; color: #991b1b; }
+  .mtc-list { max-height: 420px; overflow: auto; border: 1px solid #edf2f7; border-radius: 12px; }
+  .mtc-tabs button { padding: 6px 14px; border: 1px solid #e2e8f0; border-radius: 999px; background: #fff; color: #475569; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+  .mtc-tabs button.is-active { background: #2563eb; border-color: #2563eb; color: #fff; }
 </style>

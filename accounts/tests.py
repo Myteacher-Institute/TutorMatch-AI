@@ -190,6 +190,41 @@ class AdminContactsTests(TestCase):
         self.assertIn("\t08011111111", body)
         self.assertNotIn("sam@example.com", body)
 
+    def test_pdf_and_phone_contact_downloads(self):
+        pdf = self.client.get(reverse("admin_export_contacts"), {"role": "tutor", "format": "pdf"})
+        self.assertTrue(pdf.content.startswith(b"%PDF"))
+        card = self.client.get(reverse("admin_export_contacts"), {"role": "tutor", "format": "vcf"}).content.decode()
+        self.assertIn("TEL;TYPE=CELL:08011111111", card)
+        self.assertNotIn("sam@example.com", card)
+
+    def test_extra_addresses_are_added_once(self):
+        self.client.post(reverse("admin_contacts"), {
+            "audience": "tutor", "subject": "Hello", "message": "Hi", "action": "prepare",
+            "extra": "Guest@Example.com, tina@example.com,\nguest@example.com",
+        })
+        emails = list(EmailCampaign.objects.get().deliveries.values_list("email", flat=True))
+        self.assertEqual(emails.count("guest@example.com"), 1)
+        self.assertEqual(emails.count("tina@example.com"), 1)
+
+    def test_only_typed_addresses(self):
+        self.client.post(reverse("admin_contacts"), {
+            "audience": "extra", "subject": "Hello", "message": "Hi", "action": "prepare",
+            "extra": "guest@example.com",
+        })
+        campaign = EmailCampaign.objects.get()
+        self.assertEqual(list(campaign.deliveries.values_list("email", flat=True)), ["guest@example.com"])
+        with patch("dashboard.contacts.send_transactional_email"):
+            data = self.client.post(reverse("admin_send_campaign", args=[campaign.pk])).json()
+        self.assertEqual(data["rows"][0]["status"], "sent")
+        self.assertContains(self.client.get(reverse("admin_email_campaign", args=[campaign.pk])), "delivery-rows")
+
+    def test_a_bad_address_stops_the_send(self):
+        response = self.client.post(reverse("admin_contacts"), {
+            "audience": "tutor", "subject": "Hello", "message": "Hi", "action": "prepare", "extra": "not-an-email",
+        })
+        self.assertContains(response, "not-an-email")
+        self.assertFalse(EmailCampaign.objects.exists())
+
     def test_non_admins_are_kept_out(self):
         self.client.force_login(User.objects.get(username="sam"))
         for name in ("admin_contacts", "admin_export_contacts"):

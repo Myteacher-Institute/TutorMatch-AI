@@ -17,9 +17,20 @@
 
       <div class="mtc-card">
         <div class="mtc-actions">
-          <a class="mtc-btn" href="{% url 'admin_export_contacts' %}?role={{ audience }}"><i class="fa-solid fa-file-csv"></i> Download CSV</a>
-          <button type="button" class="mtc-btn is-light" data-copy="copy-emails"><i class="fa-solid fa-envelope"></i> Copy {{ emails|length }} emails</button>
-          <button type="button" class="mtc-btn is-light" data-copy="copy-phones"><i class="fa-solid fa-phone"></i> Copy {{ phones|length }} numbers</button>
+          <details class="mtc-export" id="export-menu">
+            <summary class="mtc-btn"><i class="fa-solid fa-file-export"></i> Export <i class="fa-solid fa-chevron-down"></i></summary>
+            <div class="mtc-menu">
+              <span>Copy</span>
+              <button type="button" data-copy="emails"><i class="fa-solid fa-envelope"></i> Emails ({{ emails|length }})</button>
+              <button type="button" data-copy="phones"><i class="fa-solid fa-phone"></i> Phone numbers ({{ phones|length }})</button>
+              <button type="button" data-copy="table"><i class="fa-solid fa-table"></i> Full list, for Excel or Sheets</button>
+              <span>Download</span>
+              <a href="{% url 'admin_export_contacts' %}?role={{ audience }}"><i class="fa-solid fa-file-csv"></i> CSV (Excel)</a>
+              <a href="{% url 'admin_export_contacts' %}?role={{ audience }}&format=pdf"><i class="fa-solid fa-file-pdf"></i> PDF</a>
+              <a href="{% url 'admin_export_contacts' %}?role={{ audience }}&format=vcf"><i class="fa-solid fa-address-book"></i> Phone contacts (VCF)</a>
+            </div>
+          </details>
+          <span id="copy-status" aria-live="polite"></span>
         </div>
         <div class="mtc-scroll">
           <table class="mtc-table">
@@ -54,15 +65,17 @@
           <label for="audience">Send to</label>
           <select name="audience" id="audience">
             {% for key, label, count in recipient_counts %}
-              <option value="{{ key }}" {% if key == form.audience %}selected{% endif %}>{{ label }} ({{ count }} with email)</option>
+              <option value="{{ key }}" {% if key == form.audience %}selected{% endif %}>{{ label }}{% if key != "extra" %} ({{ count }} with email){% endif %}</option>
             {% endfor %}
           </select>
+          <label for="extra">Extra email addresses <small>Optional. Separate them with commas.</small></label>
+          <textarea name="extra" id="extra" rows="2" placeholder="ada@example.com, john@example.com">{{ form.extra }}</textarea>
           <label for="subject">Subject</label>
           <input type="text" name="subject" id="subject" maxlength="200" value="{{ form.subject }}" required>
           <label for="message">Message <small>Type [First name] to use each person's first name.</small></label>
           <textarea name="message" id="message" rows="8" required>{{ form.message }}</textarea>
           <div class="mtc-actions">
-            <button type="submit" name="action" value="test" class="mtc-btn is-light">Send test to me</button>
+            <button type="submit" name="action" value="test" class="mtc-btn is-light">Send test to me{% if request.user.email %} ({{ request.user.email }}){% endif %}</button>
             <button type="submit" name="action" value="prepare" class="mtc-btn">Review &amp; send</button>
           </div>
         </form>
@@ -82,18 +95,29 @@
 
 {{ emails|json_script:"copy-emails" }}
 {{ phones|json_script:"copy-phones" }}
+{{ rows|json_script:"copy-table" }}
 <script>
+  const menu = document.getElementById('export-menu');
+  const copyStatus = document.getElementById('copy-status');
+  document.addEventListener('click', (event) => { if (!menu.contains(event.target)) menu.open = false; });
+  menu.addEventListener('keydown', (event) => { if (event.key === 'Escape') menu.open = false; });
+
   document.querySelectorAll('[data-copy]').forEach((button) => {
     button.addEventListener('click', async () => {
-      const values = JSON.parse(document.getElementById(button.dataset.copy).textContent);
-      const original = button.innerHTML;
-      try {
-        await navigator.clipboard.writeText(values.join(button.dataset.copy === 'copy-emails' ? ', ' : '\n'));
-        button.textContent = `Copied ${values.length}`;
-      } catch (error) {
-        button.textContent = 'Could not copy. Use Download CSV.';
+      const kind = button.dataset.copy;
+      let values = JSON.parse(document.getElementById(`copy-${kind}`).textContent);
+      const count = values.length;
+      if (kind === 'table') {
+        values = [['Name', 'Email', 'Phone'], ...values].map((row) => row.map((v) => v.replace(/[\t\n\r]+/g, ' ')).join('\t'));
       }
-      setTimeout(() => { button.innerHTML = original; }, 2000);
+      menu.open = false;
+      try {
+        await navigator.clipboard.writeText(values.join(kind === 'emails' ? ', ' : '\n'));
+        copyStatus.textContent = `Copied ${count}.`;
+      } catch (error) {
+        copyStatus.textContent = 'Could not copy. Download a file instead.';
+      }
+      setTimeout(() => { copyStatus.textContent = ''; }, 3000);
     });
   });
 </script>

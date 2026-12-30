@@ -202,7 +202,7 @@ class HomepageStatsSetting(models.Model):
 class EmailCampaign(models.Model):
     """An email an admin sends to a whole group."""
 
-    AUDIENCE_CHOICES = [("all", "Everyone"), ("student", "Students"), ("tutor", "Tutors")]
+    AUDIENCE_CHOICES = [("all", "Everyone"), ("student", "Students"), ("tutor", "Tutors"), ("extra", "Only typed addresses")]
 
     subject = models.CharField(max_length=200)
     message = models.TextField()

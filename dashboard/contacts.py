@@ -35,6 +35,8 @@ def _audience(value):
 
 
 def _profiles(audience):
+    if audience == "extra":
+        return UserProfile.objects.none()
     roles = [UserProfile.ROLE_STUDENT, UserProfile.ROLE_TUTOR] if audience == "all" else [audience]
     return UserProfile.objects.filter(role__in=roles).select_related("user").order_by("role", "user__first_name", "id")
 
@@ -54,6 +56,21 @@ def _recipients(audience):
             continue
         found.setdefault(email, _name(profile.user))
     return found
+
+
+def _extra_addresses(text):
+    """Split the typed addresses into (valid, invalid)."""
+    valid, invalid = [], []
+    for part in re.split(r"[,;\s]+", text):
+        if not part:
+            continue
+        try:
+            validate_email(part)
+        except ValidationError:
+            invalid.append(part)
+        else:
+            valid.append(part.lower())
+    return list(dict.fromkeys(valid)), invalid
 
 
 def _render_email(subject, message, name):
@@ -78,14 +95,16 @@ def _send_one(subject, message, email, name):
 @admin_required
 def contacts(request):
     audience = _audience(request.GET.get("role"))
-    form = {"subject": "", "message": "", "audience": audience}
+    form = {"subject": "", "message": "", "audience": audience, "extra": ""}
 
     if request.method == "POST":
         form = {
             "subject": " ".join(request.POST.get("subject", "").split())[:200],
             "message": request.POST.get("message", "").strip(),
             "audience": _audience(request.POST.get("audience")),
+            "extra": request.POST.get("extra", "").strip(),
         }
+        extra, invalid = _extra_addresses(form["extra"])
         if not form["subject"] or not form["message"]:
             messages.error(request, "Write both a subject and a message.")
         elif request.POST.get("action") == "test":
@@ -98,10 +117,14 @@ def contacts(request):
                 except Exception as exc:
                     logger.exception("Test email failed")
                     messages.error(request, f"Test email failed: {exc}")
+        elif invalid:
+            messages.error(request, f"These are not email addresses: {', '.join(invalid[:5])}")
         else:
             recipients = _recipients(form["audience"])
+            for email in extra:
+                recipients.setdefault(email, "")
             if not recipients:
-                messages.error(request, "Nobody in that group has an email address.")
+                messages.error(request, "There is nobody to send to. Pick a group or add an address.")
             else:
                 campaign = EmailCampaign.objects.create(
                     subject=form["subject"],
@@ -119,10 +142,11 @@ def contacts(request):
     counts["all"] = counts.get("student", 0) + counts.get("tutor", 0)
     return render(request, "dashboard/contacts.html", {
         "audience": audience,
-        "tabs": [(key, label, counts.get(key, 0)) for key, label in AUDIENCES.items()],
+        "tabs": [(key, label, counts.get(key, 0)) for key, label in AUDIENCES.items() if key != "extra"],
         "page_obj": Paginator(people, 25).get_page(request.GET.get("page")),
         "emails": list(_recipients(audience)),
         "phones": list(dict.fromkeys(p.phone_number.strip() for p in people if p.phone_number.strip())),
+        "rows": [[_cell(_name(p.user)), _cell(p.user.email), p.phone_number.strip()] for p in people],
         "recipient_counts": [(key, label, len(_recipients(key))) for key, label in AUDIENCES.items()],
         "form": form,
         "campaigns": EmailCampaign.objects.all()[:5],
@@ -138,6 +162,10 @@ def _cell(value):
 @admin_required
 def export_contacts(request):
     audience = _audience(request.GET.get("role"))
+    if request.GET.get("format") == "pdf":
+        return _pdf_export(audience)
+    if request.GET.get("format") == "vcf":
+        return _vcard_export(audience)
     response = HttpResponse(content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = f'attachment; filename="{audience}-contacts-{timezone.localdate()}.csv"'
     response.write("\ufeff")  # so Excel reads names correctly
@@ -155,9 +183,73 @@ def export_contacts(request):
     return response
 
 
+def _download(content_type, filename):
+    response = HttpResponse(content_type=content_type)
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
+
+
+def _pdf_export(audience):
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
+
+    styles = getSampleStyleSheet()
+    cell = styles["BodyText"]
+    rows = [["Name", "Email", "Phone", "Role"]]
+    for profile in _profiles(audience):
+        rows.append([
+            Paragraph(escape(_name(profile.user)), cell),
+            Paragraph(escape(profile.user.email), cell),
+            profile.phone_number.strip(),
+            profile.get_role_display(),
+        ])
+
+    response = _download("application/pdf", f"{audience}-contacts-{timezone.localdate()}.pdf")
+    table = Table(rows, colWidths=[220, 280, 110, 100], repeatRows=1)
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2563eb")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#e2e8f0")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+    ]))
+    title = f"MyteacherConnect contacts: {AUDIENCES[audience]} ({len(rows) - 1})"
+    SimpleDocTemplate(response, pagesize=landscape(A4), title=title).build(
+        [Paragraph(title, styles["Heading2"]), table]
+    )
+    return response
+
+
+def _vcard_export(audience):
+    """A file a phone can import straight into its contacts."""
+    def clean(value):
+        return " ".join(str(value).split()).replace("\\", "\\\\").replace(",", "\\,").replace(";", "\\;")
+
+    cards = []
+    for profile in _profiles(audience):
+        phone = profile.phone_number.strip()
+        if not phone:
+            continue
+        name = clean(_name(profile.user))
+        cards += ["BEGIN:VCARD", "VERSION:3.0", f"N:;{name};;;", f"FN:{name}", f"TEL;TYPE=CELL:{clean(phone)}"]
+        if profile.user.email:
+            cards.append(f"EMAIL:{clean(profile.user.email)}")
+        cards.append("END:VCARD")
+
+    response = _download("text/vcard; charset=utf-8", f"{audience}-contacts-{timezone.localdate()}.vcf")
+    response.write("\r\n".join(cards))
+    return response
+
+
 def _progress(campaign):
     totals = dict(campaign.deliveries.values_list("status").annotate(total=Count("id")))
     return {key: totals.get(key, 0) for key, _ in EmailDelivery.STATUS_CHOICES}
+
+
+def _rows(campaign):
+    return list(campaign.deliveries.order_by("id").values("name", "email", "status", "error"))
 
 
 @admin_required
@@ -168,10 +260,10 @@ def email_campaign(request, campaign_id):
         "campaign": campaign,
         "progress": progress,
         "total": sum(progress.values()),
+        "rows": _rows(campaign),
         "group_size": GROUP_SIZE,
         "batch_size": BATCH_SIZE,
         "pause_seconds": PAUSE_SECONDS,
-        "failures": campaign.deliveries.filter(status="failed")[:50],
     })
 
 
@@ -195,4 +287,4 @@ def send_campaign_batch(request, campaign_id):
             EmailDelivery.objects.filter(pk=delivery.pk).update(status="failed", error=str(exc)[:255])
         else:
             EmailDelivery.objects.filter(pk=delivery.pk).update(status="sent", sent_at=timezone.now())
-    return JsonResponse(_progress(campaign))
+    return JsonResponse({**_progress(campaign), "rows": _rows(campaign)})

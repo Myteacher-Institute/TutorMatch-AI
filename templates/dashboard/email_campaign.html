@@ -13,11 +13,14 @@
         <p>To: <strong>{{ campaign.get_audience_display }}</strong> · {{ total }} recipient{{ total|pluralize }}</p>
         <p style="white-space: pre-line; border-left: 3px solid #e2e8f0; padding-left: 12px;">{{ campaign.message }}</p>
 
-        <progress id="bar" data-sent="{{ progress.sent }}" max="{{ total }}" value="{{ progress.sent|add:progress.failed }}"></progress>
-        <p id="status" aria-live="polite">{{ progress.sent }} sent, {{ progress.failed }} failed, {{ progress.pending }} waiting.</p>
-        {% if progress.sending %}<p>{{ progress.sending }} may or may not have gone out, so they are not resent.</p>{% endif %}
-
-        {% if progress.pending %}<p><small>Sends {{ group_size }} emails, waits {{ pause_seconds }} seconds, then sends the next {{ group_size }} until everyone has it.</small></p>{% endif %}
+        <progress id="bar" max="{{ total }}" value="0"></progress>
+        <div class="mtc-stats">
+          <div><strong id="count-sent">0</strong><small>Sent</small></div>
+          <div><strong id="count-sending">0</strong><small>Sending now</small></div>
+          <div><strong id="count-pending">0</strong><small>Waiting</small></div>
+          <div><strong id="count-failed">0</strong><small>Failed</small></div>
+        </div>
+        <div class="mtc-next" id="next" aria-live="polite" hidden><strong id="next-title"></strong><p id="next-names"></p></div>
 
         <div class="mtc-actions">
           {% if progress.pending %}
@@ -34,57 +37,121 @@
             </form>
           {% endif %}
         </div>
-        {% for delivery in failures %}
-          <p><small>{{ delivery.email }}: {{ delivery.error }}</small></p>
-        {% endfor %}
+        {% if progress.pending %}<p><small>Sends {{ group_size }} emails, waits {{ pause_seconds }} seconds, then sends the next {{ group_size }} until everyone has it.</small></p>{% endif %}
+        {% if progress.sending %}<p>{{ progress.sending }} marked "Sending" may or may not have gone out, so they are not resent.</p>{% endif %}
+      </div>
+
+      <div class="mtc-card">
+        <h2>Who has got it</h2>
+        <div class="mtc-tabs">
+          <button type="button" class="is-active" data-filter="">All</button>
+          <button type="button" data-filter="sent">Sent</button>
+          <button type="button" data-filter="sending">Sending</button>
+          <button type="button" data-filter="pending">Waiting</button>
+          <button type="button" data-filter="failed">Failed</button>
+        </div>
+        <div class="mtc-list">
+          <table class="mtc-table">
+            <thead><tr><th>Name</th><th>Email</th><th>Status</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
       </div>
     </div>
   </section>
 </div>
 
+{{ rows|json_script:"delivery-rows" }}
 <script>
+  const LABELS = { pending: 'Waiting', sending: 'Sending', sent: 'Sent', failed: 'Failed' };
+  const groupSize = {{ group_size }};
+  const batchSize = {{ batch_size }};
+  const pauseSeconds = {{ pause_seconds }};
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  let rows = JSON.parse(document.getElementById('delivery-rows').textContent);
+  let filter = '';
+
+  function cell(text) {
+    const td = document.createElement('td');
+    td.textContent = text;
+    return td;
+  }
+
+  function count(status) {
+    return rows.filter((row) => row.status === status).length;
+  }
+
+  function draw() {
+    ['sent', 'sending', 'pending', 'failed'].forEach((status) => {
+      document.getElementById(`count-${status}`).textContent = count(status);
+    });
+    document.getElementById('bar').value = count('sent') + count('failed');
+    document.getElementById('rows').replaceChildren(...rows.filter((row) => !filter || row.status === filter).map((row) => {
+      const tr = document.createElement('tr');
+      const pill = document.createElement('span');
+      pill.className = `mtc-pill is-${row.status}`;
+      pill.textContent = LABELS[row.status];
+      const state = document.createElement('td');
+      state.append(pill);
+      if (row.error) state.title = row.error;
+      tr.append(cell(row.name || 'Added address'), cell(row.email), state);
+      return tr;
+    }));
+  }
+
+  function announce(title, people) {
+    const names = people.map((row) => row.name || row.email);
+    document.getElementById('next').hidden = false;
+    document.getElementById('next-title').textContent = title;
+    document.getElementById('next-names').textContent = names.join(', ');
+  }
+
+  document.querySelectorAll('[data-filter]').forEach((button) => {
+    button.addEventListener('click', () => {
+      filter = button.dataset.filter;
+      document.querySelectorAll('[data-filter]').forEach((b) => b.classList.toggle('is-active', b === button));
+      draw();
+    });
+  });
+  draw();
+
   const form = document.getElementById('send-form');
   if (form) {
-    const groupSize = {{ group_size }};
-    const batchSize = {{ batch_size }};
-    const pauseSeconds = {{ pause_seconds }};
-    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const button = document.getElementById('send');
-      const status = document.getElementById('status');
-      const bar = document.getElementById('bar');
       button.disabled = true;
       button.textContent = 'Sending. Keep this page open.';
+      const stop = (message) => { announce(message, []); };
 
-      let progress;
-      const summary = () => `${progress.sent} sent, ${progress.failed} failed, ${progress.pending} waiting.`;
       try {
-        do {
-          const sentBefore = Number(bar.dataset.sent);
-          for (let done = 0; done < groupSize; done += batchSize) {
+        while (count('pending') > 0) {
+          const sentBefore = count('sent');
+          for (let done = 0; done < groupSize && count('pending') > 0; done += batchSize) {
+            // The server takes waiting people in this same order.
+            const batch = rows.filter((row) => row.status === 'pending').slice(0, batchSize);
+            batch.forEach((row) => { row.status = 'sending'; });
+            announce(`Sending to ${batch.length} now`, batch);
+            draw();
             const response = await fetch(form.action, { method: 'POST', body: new FormData(form) });
             if (!response.ok) throw new Error(response.status);
-            progress = await response.json();
-            bar.value = progress.sent + progress.failed;
-            status.textContent = summary();
-            if (!progress.pending) break;
+            rows = (await response.json()).rows;
+            draw();
           }
           // If a whole group failed, the email service is refusing: do not burn through the rest.
-          if (progress.pending && progress.sent === sentBefore) {
-            status.textContent = `${summary()} The last group all failed, so sending stopped. Reload to see why.`;
+          if (count('pending') > 0 && count('sent') === sentBefore) {
+            stop('The last group all failed, so sending stopped. Reload to see why.');
             return;
           }
-          bar.dataset.sent = progress.sent;
-          for (let left = pauseSeconds; progress.pending && left > 0; left -= 1) {
-            status.textContent = `${summary()} Next ${Math.min(groupSize, progress.pending)} in ${left}s.`;
+          const next = rows.filter((row) => row.status === 'pending').slice(0, groupSize);
+          for (let left = pauseSeconds; next.length && left > 0; left -= 1) {
+            announce(`Next ${next.length} go out in ${left}s`, next);
             await wait(1000);
           }
-        } while (progress.pending > 0);
+        }
         location.reload();
       } catch (error) {
-        status.textContent = 'Sending stopped. Reload this page to carry on with the rest.';
+        stop('Sending stopped. Reload this page to carry on with the rest.');
       }
     });
   }
