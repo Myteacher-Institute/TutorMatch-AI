@@ -197,3 +197,32 @@ class HomepageStatsSetting(models.Model):
         obj, created = cls.objects.get_or_create(pk=1)
         return obj
 
+
+
+class EmailCampaign(models.Model):
+    """An email an admin sends to a whole group."""
+
+    AUDIENCE_CHOICES = [("all", "Everyone"), ("student", "Students"), ("tutor", "Tutors")]
+
+    subject = models.CharField(max_length=200)
+    message = models.TextField()
+    audience = models.CharField(max_length=10, choices=AUDIENCE_CHOICES)
+    created_by = models.CharField(max_length=150)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class EmailDelivery(models.Model):
+    STATUS_CHOICES = [("pending", "Waiting"), ("sending", "Sending"), ("sent", "Sent"), ("failed", "Failed")]
+
+    campaign = models.ForeignKey(EmailCampaign, on_delete=models.CASCADE, related_name="deliveries")
+    email = models.EmailField()
+    name = models.CharField(max_length=310, blank=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default="pending")
+    error = models.CharField(max_length=255, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["campaign", "email"], name="one_delivery_per_address")]

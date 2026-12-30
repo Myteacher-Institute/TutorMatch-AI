@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import contacts, views
 
 urlpatterns = [
     path("", views.home, name="home"),
@@ -13,6 +13,10 @@ urlpatterns = [
     path("admin-dashboard/verifications/", views.verifications, name="admin_verifications"),
     path("admin-dashboard/users/", views.users, name="admin_users"),
     path("admin-dashboard/bookings/", views.bookings, name="admin_bookings"),
+    path("admin-dashboard/contacts/", contacts.contacts, name="admin_contacts"),
+    path("admin-dashboard/contacts/export/", contacts.export_contacts, name="admin_export_contacts"),
+    path("admin-dashboard/contacts/email/<int:campaign_id>/", contacts.email_campaign, name="admin_email_campaign"),
+    path("admin-dashboard/contacts/email/<int:campaign_id>/send/", contacts.send_campaign_batch, name="admin_send_campaign"),
     path("admin-dashboard/support/", views.support, name="admin_support"),
     path("admin-dashboard/revenue/", views.revenue, name="admin_revenue"),
     path("admin-dashboard/homepage-stats/", views.homepage_stats, name="admin_homepage_stats"),

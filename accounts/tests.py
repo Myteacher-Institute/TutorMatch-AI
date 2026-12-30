@@ -3,7 +3,7 @@ from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
 from django.urls import reverse
-from accounts.models import UserProfile
+from accounts.models import EmailCampaign, UserProfile
 from tutors.models import Tutor
 from django.contrib.auth.models import User
 from django.test import RequestFactory, TestCase, override_settings
@@ -174,3 +174,51 @@ class TutorSearchTests(TestCase):
         self.assertContains(partial, "1 tutor found")
         self.assertNotContains(partial, "<html")
         self.assertContains(self.client.get(reverse("tutor_list")), "tutor-search.js")
+
+
+class AdminContactsTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_superuser("boss", "boss@example.com", "pass12345")
+        for username, role, phone in [("tina", "tutor", "08011111111"), ("sam", "student", "08022222222")]:
+            user = User.objects.create_user(username, f"{username}@example.com", "pass12345", first_name=username.title())
+            UserProfile.objects.create(user=user, role=role, phone_number=phone)
+        self.client.force_login(self.admin)
+
+    def test_export_holds_only_the_chosen_role(self):
+        body = self.client.get(reverse("admin_export_contacts"), {"role": "tutor"}).content.decode("utf-8-sig")
+        self.assertIn("tina@example.com", body)
+        self.assertIn("\t08011111111", body)
+        self.assertNotIn("sam@example.com", body)
+
+    def test_non_admins_are_kept_out(self):
+        self.client.force_login(User.objects.get(username="sam"))
+        for name in ("admin_contacts", "admin_export_contacts"):
+            self.assertEqual(self.client.get(reverse(name)).status_code, 302)
+
+    def test_email_goes_once_to_each_person_in_the_group(self):
+        self.client.post(reverse("admin_contacts"), {
+            "audience": "tutor", "subject": "Hello", "message": "Hi {name}", "action": "prepare",
+        })
+        campaign = EmailCampaign.objects.get()
+        with patch("dashboard.contacts.send_transactional_email") as send:
+            for _ in range(2):
+                self.client.post(reverse("admin_send_campaign", args=[campaign.pk]))
+        self.assertEqual(campaign.deliveries.filter(status="sent").count(), campaign.deliveries.count())
+        addresses = [call.kwargs["to_email"] for call in send.call_args_list]
+        self.assertEqual(addresses.count("tina@example.com"), 1)
+        self.assertNotIn("sam@example.com", addresses)
+        tina = next(c.kwargs for c in send.call_args_list if c.kwargs["to_email"] == "tina@example.com")
+        self.assertEqual(tina["text_body"], "Hi Tina")
+
+    def test_a_provider_failure_is_recorded_not_hidden(self):
+        self.client.post(reverse("admin_contacts"), {
+            "audience": "student", "subject": "Hello", "message": "Hi", "action": "prepare",
+        })
+        campaign = EmailCampaign.objects.get()
+        with patch("dashboard.contacts.send_transactional_email", side_effect=RuntimeError("down")):
+            progress = self.client.post(reverse("admin_send_campaign", args=[campaign.pk])).json()
+        self.assertEqual(progress["sent"], 0)
+        self.assertGreater(progress["failed"], 0)
+
+    def test_pages_load(self):
+        self.assertContains(self.client.get(reverse("admin_contacts"), {"role": "tutor"}), "tina@example.com")

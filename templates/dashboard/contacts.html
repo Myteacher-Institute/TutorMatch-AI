@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}Contacts &amp; Email | Myteacherconnect{% endblock %}
+
+{% block content %}
+{% include "dashboard/_contacts_style.html" %}
+<div class="mtc-shell admin-dashboard-light">
+  <section class="mtc-admin-layout">
+    {% include "dashboard/_admin_nav.html" %}
+    <div class="mtc-admin-content" style="min-width: 0;">
+      <h1>Contacts &amp; Email</h1>
+
+      <div class="mtc-tabs">
+        {% for key, label, count in tabs %}
+          <a href="?role={{ key }}" class="{% if key == audience %}is-active{% endif %}">{{ label }} <span>{{ count }}</span></a>
+        {% endfor %}
+      </div>
+
+      <div class="mtc-card">
+        <div class="mtc-actions">
+          <a class="mtc-btn" href="{% url 'admin_export_contacts' %}?role={{ audience }}"><i class="fa-solid fa-file-csv"></i> Download CSV</a>
+          <button type="button" class="mtc-btn is-light" data-copy="copy-emails"><i class="fa-solid fa-envelope"></i> Copy {{ emails|length }} emails</button>
+          <button type="button" class="mtc-btn is-light" data-copy="copy-phones"><i class="fa-solid fa-phone"></i> Copy {{ phones|length }} numbers</button>
+        </div>
+        <div class="mtc-scroll">
+          <table class="mtc-table">
+            <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Role</th></tr></thead>
+            <tbody>
+              {% for person in page_obj %}
+                <tr>
+                  <td>{{ person.user.get_full_name|default:person.user.username }}</td>
+                  <td>{{ person.user.email|default:"—" }}</td>
+                  <td>{{ person.phone_number|default:"—" }}</td>
+                  <td>{{ person.get_role_display }}</td>
+                </tr>
+              {% empty %}
+                <tr><td colspan="4">No users in this group.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if page_obj.has_other_pages %}
+          <div class="mtc-actions">
+            {% if page_obj.has_previous %}<a class="mtc-btn is-light" href="?role={{ audience }}&page={{ page_obj.previous_page_number }}">Previous</a>{% endif %}
+            <span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+            {% if page_obj.has_next %}<a class="mtc-btn is-light" href="?role={{ audience }}&page={{ page_obj.next_page_number }}">Next</a>{% endif %}
+          </div>
+        {% endif %}
+      </div>
+
+      <div class="mtc-card">
+        <h2><i class="fa-solid fa-paper-plane"></i> Send an email</h2>
+        <form method="post" action="?role={{ audience }}" class="mtc-form">
+          {% csrf_token %}
+          <label for="audience">Send to</label>
+          <select name="audience" id="audience">
+            {% for key, label, count in recipient_counts %}
+              <option value="{{ key }}" {% if key == form.audience %}selected{% endif %}>{{ label }} ({{ count }} with email)</option>
+            {% endfor %}
+          </select>
+          <label for="subject">Subject</label>
+          <input type="text" name="subject" id="subject" maxlength="200" value="{{ form.subject }}" required>
+          <label for="message">Message <small>Type {name} to use each person's first name.</small></label>
+          <textarea name="message" id="message" rows="8" required>{{ form.message }}</textarea>
+          <div class="mtc-actions">
+            <button type="submit" name="action" value="test" class="mtc-btn is-light">Send test to me</button>
+            <button type="submit" name="action" value="prepare" class="mtc-btn">Review &amp; send</button>
+          </div>
+        </form>
+      </div>
+
+      {% if campaigns %}
+        <div class="mtc-card">
+          <h2>Recent emails</h2>
+          {% for campaign in campaigns %}
+            <p><a href="{% url 'admin_email_campaign' campaign.pk %}">{{ campaign.subject }}</a> · {{ campaign.get_audience_display }} · {{ campaign.created_at|date:"M j, H:i" }}</p>
+          {% endfor %}
+        </div>
+      {% endif %}
+    </div>
+  </section>
+</div>
+
+{{ emails|json_script:"copy-emails" }}
+{{ phones|json_script:"copy-phones" }}
+<script>
+  document.querySelectorAll('[data-copy]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const values = JSON.parse(document.getElementById(button.dataset.copy).textContent);
+      const original = button.innerHTML;
+      try {
+        await navigator.clipboard.writeText(values.join(button.dataset.copy === 'copy-emails' ? ', ' : '\n'));
+        button.textContent = `Copied ${values.length}`;
+      } catch (error) {
+        button.textContent = 'Could not copy. Use Download CSV.';
+      }
+      setTimeout(() => { button.innerHTML = original; }, 2000);
+    });
+  });
+</script>
+{% endblock %}

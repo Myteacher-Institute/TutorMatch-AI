@@ -20,6 +20,7 @@ def send_transactional_email(
     from_name=None,
     reply_to_email=None,
     reply_to_name=None,
+    allow_console_fallback=True,
 ):
     """
     Sends transactional email using a multi-provider automatic failover pipeline:
@@ -90,7 +91,7 @@ def send_transactional_email(
     ))
 
     # 5. Console Emergency Fallback
-    if getattr(settings, "EMAIL_FAILOVER_TO_CONSOLE", True):
+    if allow_console_fallback and getattr(settings, "EMAIL_FAILOVER_TO_CONSOLE", True):
         providers.append((
             "Console Emergency Fallback",
             lambda: _send_with_console_fallback(

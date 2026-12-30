@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Send email | Myteacherconnect{% endblock %}
+
+{% block content %}
+{% include "dashboard/_contacts_style.html" %}
+<div class="mtc-shell admin-dashboard-light">
+  <section class="mtc-admin-layout">
+    {% include "dashboard/_admin_nav.html" %}
+    <div class="mtc-admin-content" style="min-width: 0;">
+      <p><a href="{% url 'admin_contacts' %}"><i class="fa-solid fa-arrow-left"></i> Contacts &amp; Email</a></p>
+      <div class="mtc-card">
+        <h2>{{ campaign.subject }}</h2>
+        <p>To: <strong>{{ campaign.get_audience_display }}</strong> · {{ total }} recipient{{ total|pluralize }}</p>
+        <p style="white-space: pre-line; border-left: 3px solid #e2e8f0; padding-left: 12px;">{{ campaign.message }}</p>
+
+        <progress id="bar" max="{{ total }}" value="{{ progress.sent|add:progress.failed }}"></progress>
+        <p id="status" aria-live="polite">{{ progress.sent }} sent, {{ progress.failed }} failed, {{ progress.pending }} waiting.</p>
+        {% if progress.sending %}<p>{{ progress.sending }} may or may not have gone out, so they are not resent.</p>{% endif %}
+
+        <div class="mtc-actions">
+          {% if progress.pending %}
+            <form method="post" action="{% url 'admin_send_campaign' campaign.pk %}" id="send-form">
+              {% csrf_token %}
+              <button type="submit" class="mtc-btn" id="send">Send to {{ progress.pending }} now</button>
+            </form>
+          {% endif %}
+          {% if progress.failed %}
+            <form method="post" action="{% url 'admin_send_campaign' campaign.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="retry_failed" value="1">
+              <button type="submit" class="mtc-btn is-light">Retry {{ progress.failed }} failed</button>
+            </form>
+          {% endif %}
+        </div>
+        {% for delivery in failures %}
+          <p><small>{{ delivery.email }}: {{ delivery.error }}</small></p>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  const form = document.getElementById('send-form');
+  if (form) {
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const button = document.getElementById('send');
+      const status = document.getElementById('status');
+      button.disabled = true;
+      button.textContent = 'Sending. Keep this page open.';
+      try {
+        let progress;
+        do {
+          const response = await fetch(form.action, { method: 'POST', body: new FormData(form) });
+          if (!response.ok) throw new Error(response.status);
+          progress = await response.json();
+          document.getElementById('bar').value = progress.sent + progress.failed;
+          status.textContent = `${progress.sent} sent, ${progress.failed} failed, ${progress.pending} waiting.`;
+        } while (progress.pending > 0);
+        location.reload();
+      } catch (error) {
+        status.textContent = 'Sending stopped. Reload this page to carry on with the rest.';
+      }
+    });
+  }
+</script>
+{% endblock %}

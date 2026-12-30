@@ -16,6 +16,7 @@
       {% endif %}
     </a>
     <a href="{% url 'admin_users' %}" class="{% if url_name == 'admin_users' %}active{% endif %}"><i class="fas fa-users"></i> Users</a>
+    <a href="{% url 'admin_contacts' %}" class="{% if url_name == 'admin_contacts' or url_name == 'admin_email_campaign' %}active{% endif %}"><i class="fas fa-envelope"></i> Contacts &amp; Email</a>
     <a href="{% url 'admin_bookings' %}" class="{% if url_name == 'admin_bookings' %}active{% endif %}"><i class="fas fa-calendar-check"></i> Bookings</a>
     <a href="{% url 'admin_support' %}" class="{% if url_name == 'admin_support' %}active{% endif %}"><i class="fas fa-headset"></i> Support
       {% if open_support_count %}
